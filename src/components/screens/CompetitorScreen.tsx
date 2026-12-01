@@ -1,0 +1,228 @@
+'use client';
+// src/components/screens/CompetitorScreen.tsx
+import { useState } from 'react';
+import { Users, TrendingUp, TrendingDown, X, Plane } from 'lucide-react';
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
+import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
+import { Badge } from '../ui/Badge';
+import { useGameStore } from '../../store/gameStore';
+import { useFinancials } from '../../hooks/useFinancials';
+import { AIRCRAFT_MODELS_BY_ID } from '../../data/aircraft';
+import { formatCurrency, cn, getCountryFlag } from '../../lib/utils';
+import { useTranslation } from '../../lib/i18n';
+
+export function CompetitorScreen() {
+  const { t } = useTranslation();
+  const { competitors, airline, routes } = useGameStore();
+  const { totalRevenue: playerRevenue } = useFinancials();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const marketShareData = [
+    { name: airline?.name ?? 'Your Airline', value: Math.max(0, playerRevenue), color: airline?.logoColor ?? '#3b82f6' },
+    ...competitors.filter(c => c.isActive).map(c => ({
+      name: c.name,
+      value: c.monthlyRevenue,
+      color: c.color,
+    })),
+  ].filter(d => d.value > 0);
+
+  const sortedByRevenue = [
+    { id: 'player', name: airline?.name ?? 'Your Airline', rev: playerRevenue },
+    ...competitors.filter(c => c.isActive).map(c => ({ id: c.id, name: c.name, rev: c.monthlyRevenue })),
+  ].sort((a, b) => b.rev - a.rev);
+
+  const playerRank = sortedByRevenue.findIndex(x => x.id === 'player') + 1;
+  const selectedComp = competitors.find(c => c.id === selectedId) ?? null;
+
+  return (
+    <div className="flex h-full bg-[#0a0f1e] overflow-hidden">
+      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div>
+          <h1 className="text-xl font-bold text-slate-100">{t('competitorsTitle')}</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            {competitors.filter(c => c.isActive).length} active rival airlines expanding, adjusting fares, and competing for market share
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <Card className="md:col-span-1">
+            <CardHeader><CardTitle>{t('globalRevShare')}</CardTitle></CardHeader>
+            <CardBody className="flex items-center justify-center">
+              {marketShareData.length > 0 ? (
+                <ResponsiveContainer width="100%" height={220}>
+                  <PieChart>
+                    <Pie data={marketShareData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={85} innerRadius={45}>
+                      {marketShareData.map((entry, i) => (
+                        <Cell key={i} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{ backgroundColor: '#0d1529', border: '1px solid #1e293b', borderRadius: '8px', fontSize: '12px' }}
+                      formatter={(v: any) => formatCurrency(v, 'USD', true)}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="text-center py-8 text-slate-600">
+                  <Users className="w-10 h-10 mx-auto mb-2 opacity-30" />
+                  <p className="text-xs">No market data yet</p>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+
+          <div className="md:col-span-2 grid grid-cols-2 gap-4 content-start">
+            {[
+              { label: 'Active Airlines', value: competitors.filter(c => c.isActive).length + 1 },
+              { label: 'Your Market Rank', value: `#${playerRank}`, desc: 'by monthly revenue' },
+              { label: 'Market Leader', value: sortedByRevenue[0]?.name ?? '—' },
+              { label: 'Bankrupt / Merged', value: competitors.filter(c => !c.isActive).length },
+            ].map(s => (
+              <Card key={s.label}><CardBody className="p-4">
+                <p className="text-xs text-slate-500 mb-1">{s.label}</p>
+                <p className="text-xl font-bold text-slate-200 truncate">{s.value}</p>
+                {s.desc && <p className="text-xs text-slate-600">{s.desc}</p>}
+              </CardBody></Card>
+            ))}
+          </div>
+        </div>
+
+        {/* Competitor cards */}
+        <div className="space-y-3">
+          {competitors.map(comp => {
+            const profit = comp.monthlyRevenue - comp.monthlyExpenses;
+            const isGrowing = profit >= 0;
+            const fleetTotal = comp.fleet.reduce((s, f) => s + f.count, 0);
+
+            return (
+              <Card
+                key={comp.id}
+                hover
+                onClick={() => setSelectedId(selectedId === comp.id ? null : comp.id)}
+                className={cn(selectedId === comp.id && 'border-blue-500 ring-1 ring-blue-500/30')}
+              >
+                <CardBody className="p-5">
+                  <div className="flex items-center gap-4">
+                    <div
+                      className="w-11 h-11 rounded-xl flex items-center justify-center text-white text-sm font-bold shrink-0"
+                      style={{ backgroundColor: comp.color }}
+                    >
+                      {comp.iataCode}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-semibold text-slate-200">{comp.name}</p>
+                        <Badge variant={comp.stage}>{comp.stage}</Badge>
+                        {!comp.isActive && (
+                          <Badge variant="grounded">{comp.mergedInto ? `Merged → ${comp.mergedInto}` : 'Bankrupt'}</Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Hub: {comp.hub} · {comp.homeCountry} {getCountryFlag(comp.homeCountryCode)}
+                        {comp.recentAction && <span className="text-slate-400"> · {comp.recentAction}</span>}
+                      </p>
+                    </div>
+
+                    <div className="hidden md:grid grid-cols-3 gap-6 text-right">
+                      <div>
+                        <p className="text-xs text-slate-500">Fleet</p>
+                        <p className="text-sm font-bold text-slate-200">{fleetTotal} ac</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">Routes</p>
+                        <p className="text-sm font-bold text-slate-200">{comp.routes.length}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">Monthly P/L</p>
+                        <div className={cn('flex items-center justify-end gap-1 text-sm font-bold font-mono', isGrowing ? 'text-emerald-400' : 'text-red-400')}>
+                          {isGrowing ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                          {isGrowing ? '+' : ''}{formatCurrency(profit, 'USD', true)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </CardBody>
+              </Card>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Competitor Detail Drawer */}
+      {selectedComp && (
+        <aside className="w-[380px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#1e293b] flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center text-white font-bold text-xs" style={{ backgroundColor: selectedComp.color }}>
+                {selectedComp.iataCode}
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-100 text-sm">{selectedComp.name}</h3>
+                <p className="text-xs text-slate-400">Hub: {selectedComp.hub} · Rep: {selectedComp.reputation}/100</p>
+              </div>
+            </div>
+            <button onClick={() => setSelectedId(null)} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1a2235]">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+            <p className="text-slate-400 leading-relaxed">{selectedComp.description}</p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-[#111827] border border-[#1e293b] rounded-lg p-3">
+                <p className="text-slate-500">Cash Reserves</p>
+                <p className="text-sm font-mono font-bold text-emerald-400 mt-0.5">{formatCurrency(selectedComp.cash, 'USD', true)}</p>
+              </div>
+              <div className="bg-[#111827] border border-[#1e293b] rounded-lg p-3">
+                <p className="text-slate-500">Pricing Strategy</p>
+                <p className="text-sm font-mono font-bold text-sky-400 mt-0.5">{Math.round(selectedComp.priceModifier * 100)}% of market</p>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="font-semibold text-slate-300 uppercase mb-2">Fleet Breakdown</h4>
+              <div className="space-y-1.5">
+                {selectedComp.fleet.map(f => {
+                  const model = AIRCRAFT_MODELS_BY_ID[f.modelId];
+                  return (
+                    <div key={f.modelId} className="flex justify-between bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2">
+                      <span className="text-slate-200">{model?.fullName ?? f.modelId}</span>
+                      <span className="font-mono text-sky-400 font-bold">{f.count}x</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="font-semibold text-slate-300 uppercase mb-2">Route Network ({selectedComp.routes.length})</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedComp.routes.map(rc => {
+                  const competes = routes.some(
+                    r => `${r.originIata}-${r.destIata}` === rc || `${r.destIata}-${r.originIata}` === rc
+                  );
+                  return (
+                    <span
+                      key={rc}
+                      className={cn(
+                        'px-2 py-1 rounded border font-mono text-[11px] flex items-center gap-1',
+                        competes
+                          ? 'bg-red-950/40 border-red-700/50 text-red-300'
+                          : 'bg-[#111827] border-[#1e293b] text-slate-300'
+                      )}
+                    >
+                      <Plane size={10} /> {rc}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+export default CompetitorScreen;

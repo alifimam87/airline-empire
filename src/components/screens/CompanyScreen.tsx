@@ -1,0 +1,242 @@
+'use client';
+// src/components/screens/CompanyScreen.tsx
+import { useState } from 'react';
+import { Briefcase, Award, TrendingUp, Star, Users, Sliders } from 'lucide-react';
+import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
+import { Badge } from '../ui/Badge';
+import { ProgressBar } from '../ui/ProgressBar';
+import { Button } from '../ui/Button';
+import { useGameStore } from '../../store/gameStore';
+import { useFinancials } from '../../hooks/useFinancials';
+import { useFleet } from '../../hooks/useFleet';
+import { useRoutes } from '../../hooks/useRoutes';
+import { formatCurrency, dateToGameDate, cn } from '../../lib/utils';
+import { STAGE_REQUIREMENTS } from '../../data/gameConfig';
+import { useTranslation } from '../../lib/i18n';
+
+export function CompanyScreen() {
+  const { t } = useTranslation();
+  const {
+    airline,
+    gameStage,
+    gameDate,
+    achievements,
+    updateAirlineProfile,
+    updateServiceQuality,
+    updateSalaryMultiplier,
+  } = useGameStore();
+  const { companyValuation, totalRevenue, cash } = useFinancials();
+  const { stats: fleetStats } = useFleet();
+  const { stats: routeStats } = useRoutes();
+
+  const [sloganDraft, setSloganDraft] = useState(airline?.slogan ?? '');
+  const [marketingDraft, setMarketingDraft] = useState(airline?.marketingBudgetMonthly ?? 25_000);
+
+  if (!airline) {
+    return (
+      <div className="p-6 flex items-center justify-center h-full text-slate-600">
+        <div className="text-center">
+          <Briefcase className="w-12 h-12 mx-auto mb-3 opacity-30" />
+          <p>No airline created yet.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const stageInfo = STAGE_REQUIREMENTS.find(s => s.stage === gameStage);
+  const reputation = airline.reputation;
+  const repBreakdown = [
+    { label: 'Safety', value: airline.reputationBreakdown.safety, color: 'green' as const },
+    { label: 'Service Quality', value: airline.reputationBreakdown.service, color: 'blue' as const },
+    { label: 'Punctuality', value: airline.reputationBreakdown.punctuality, color: 'amber' as const },
+    { label: 'Ticket Value', value: airline.reputationBreakdown.value, color: 'green' as const },
+  ];
+
+  const totalStaffCount =
+    airline.staff.pilots +
+    airline.staff.cabinCrew +
+    airline.staff.engineers +
+    airline.staff.groundStaff +
+    airline.staff.admin;
+
+  return (
+    <div className="p-6 space-y-6">
+      <div>
+        <h1 className="text-xl font-bold text-slate-100">{t('companyTitle')}</h1>
+        <p className="text-sm text-slate-500 mt-0.5">{t('companySubtitle')}</p>
+      </div>
+
+      {/* Hero card */}
+      <Card className="relative overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-br from-blue-900/20 to-cyan-900/10 pointer-events-none" />
+        <CardBody className="p-6 md:p-8">
+          <div className="flex items-center gap-6 flex-wrap">
+            <div
+              className="w-20 h-20 rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow-lg shrink-0"
+              style={{ background: `linear-gradient(135deg, ${airline.logoColor}, #06b6d4)` }}
+            >
+              {airline.iataCode}
+            </div>
+            <div className="flex-1 min-w-0">
+              <h2 className="text-2xl font-bold text-white">{airline.name}</h2>
+              <p className="text-sm text-slate-400 italic mt-0.5">&ldquo;{airline.slogan}&rdquo;</p>
+              <div className="flex items-center gap-3 mt-2 flex-wrap">
+                <Badge variant={gameStage}>{stageInfo?.label ?? gameStage}</Badge>
+                <span className="text-sm text-slate-400">Hub: <span className="text-blue-400 font-semibold">{airline.hubIata}</span></span>
+                <span className="text-sm text-slate-400">Founded: <span className="text-slate-200">{dateToGameDate(new Date(airline.foundedDate))}</span></span>
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">{t('companyValuation')}</p>
+              <p className="text-3xl font-bold text-blue-400">{formatCurrency(companyValuation, 'USD', true)}</p>
+            </div>
+          </div>
+        </CardBody>
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Workforce & Service Level */}
+        <Card>
+          <CardHeader>
+            <CardTitle icon={<Users className="w-4 h-4" />}>{t('staffOpsTitle')}</CardTitle>
+            <span className="text-xs text-slate-400 font-mono">{totalStaffCount} employees · {formatCurrency(airline.staff.monthlyPayroll, 'USD', true)}/mo</span>
+          </CardHeader>
+          <CardBody className="space-y-4">
+            <div className="grid grid-cols-5 gap-2 text-center text-xs">
+              {[
+                { label: 'Pilots', val: airline.staff.pilots },
+                { label: 'Cabin Crew', val: airline.staff.cabinCrew },
+                { label: 'Engineers', val: airline.staff.engineers },
+                { label: 'Ground', val: airline.staff.groundStaff },
+                { label: 'Admin', val: airline.staff.admin },
+              ].map(s => (
+                <div key={s.label} className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-2.5">
+                  <p className="text-base font-bold text-slate-100 font-mono">{s.val}</p>
+                  <p className="text-[11px] text-slate-500">{s.label}</p>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <p className="text-xs font-medium text-slate-300 mb-2">In-Flight Service Standard</p>
+              <div className="grid grid-cols-5 gap-1.5">
+                {([1, 2, 3, 4, 5] as const).map(lvl => (
+                  <button
+                    key={lvl}
+                    onClick={() => updateServiceQuality(lvl)}
+                    className={cn(
+                      'py-2 rounded-lg text-xs font-semibold border transition-all',
+                      airline.staff.serviceQualityLevel === lvl
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : 'bg-[#0a0f1e] border-[#1e293b] text-slate-400 hover:border-slate-600'
+                    )}
+                  >
+                    Tier {lvl}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5">
+                Higher tiers boost passenger satisfaction, ancillary revenue, and demand, at higher crew payroll.
+              </p>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-slate-300">Salary Competitiveness (Morale: {airline.staff.morale}%)</span>
+                <span className="font-mono text-sky-400">{Math.round(airline.staff.salaryMultiplier * 100)}%</span>
+              </div>
+              <input
+                type="range" min={0.85} max={1.30} step={0.05}
+                value={airline.staff.salaryMultiplier}
+                onChange={e => updateSalaryMultiplier(Number(e.target.value))}
+                className="w-full accent-blue-500"
+              />
+            </div>
+
+            <div className="pt-2 border-t border-[#1e293b] space-y-2">
+              <p className="text-xs font-medium text-slate-300 flex items-center gap-1.5"><Sliders size={12} /> Brand & Marketing</p>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={sloganDraft}
+                  onChange={e => setSloganDraft(e.target.value)}
+                  placeholder="Airline slogan..."
+                  className="flex-1 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-3 py-1.5 text-xs text-slate-200"
+                />
+                <input
+                  type="number"
+                  value={marketingDraft}
+                  onChange={e => setMarketingDraft(Number(e.target.value))}
+                  step={5000}
+                  className="w-28 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-3 py-1.5 text-xs text-slate-200 font-mono"
+                />
+                <Button size="xs" onClick={() => updateAirlineProfile({ slogan: sloganDraft, marketingBudgetMonthly: marketingDraft })}>
+                  Save
+                </Button>
+              </div>
+            </div>
+          </CardBody>
+        </Card>
+
+        {/* Reputation */}
+        <Card>
+          <CardHeader>
+            <CardTitle icon={<Star className="w-4 h-4" />}>{t('reputationTitle')}</CardTitle>
+            <span className="text-2xl font-bold text-amber-400">{reputation}/100</span>
+          </CardHeader>
+          <CardBody className="space-y-4">
+            <div className="grid grid-cols-3 gap-3 text-center text-xs">
+              <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-2.5">
+                <p className="text-slate-500">Loyalty</p>
+                <p className="text-base font-bold text-cyan-400 font-mono">{airline.loyaltyScore}%</p>
+              </div>
+              <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-2.5">
+                <p className="text-slate-500">Fleet / Routes</p>
+                <p className="text-base font-bold text-slate-200 font-mono">{fleetStats.total} / {routeStats.active}</p>
+              </div>
+              <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-2.5">
+                <p className="text-slate-500">Monthly Rev</p>
+                <p className="text-base font-bold text-blue-400 font-mono">{formatCurrency(totalRevenue, 'USD', true)}</p>
+              </div>
+            </div>
+
+            {repBreakdown.map(({ label, value, color }) => (
+              <ProgressBar key={label} label={label} value={value} color={color} size="md" showValue />
+            ))}
+          </CardBody>
+        </Card>
+      </div>
+
+      {/* Achievements */}
+      <Card>
+        <CardHeader>
+          <CardTitle icon={<Award className="w-4 h-4" />}>{t('achievementsTitle')}</CardTitle>
+          <span className="text-xs text-slate-500">
+            {achievements.filter(a => a.unlocked).length} / {achievements.length} unlocked
+          </span>
+        </CardHeader>
+        <CardBody>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {achievements.map(ach => (
+              <div
+                key={ach.id}
+                className={cn(
+                  'p-3 rounded-xl border text-center transition-all',
+                  ach.unlocked
+                    ? 'bg-amber-900/20 border-amber-700/40 text-amber-200'
+                    : 'bg-[#0a0f1e] border-[#1e293b] text-slate-500 opacity-60'
+                )}
+              >
+                <div className="text-2xl mb-1">{ach.icon}</div>
+                <p className="text-xs font-semibold">{ach.title}</p>
+                <p className="text-[11px] opacity-80 mt-0.5">{ach.description}</p>
+              </div>
+            ))}
+          </div>
+        </CardBody>
+      </Card>
+    </div>
+  );
+}
+
+export default CompanyScreen;

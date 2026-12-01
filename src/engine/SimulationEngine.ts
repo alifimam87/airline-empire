@@ -1,0 +1,644 @@
+// src/engine/SimulationEngine.ts
+import type {
+  Achievement,
+  FinancialReport,
+  GameEvent,
+  GameNotification,
+  GameStage,
+  GameState,
+} from '../types';
+import { DIFFICULTIES, GAME_CONFIG, LEVEL_DEFINITIONS, STAGE_REQUIREMENTS, getLevelMetricValue } from '../data/gameConfig';
+import { AIRPORTS, AIRPORTS_BY_IATA } from '../data/airports';
+import { addDays, generateId, getMonthYear } from '../lib/utils';
+import { routeSimulator } from './RouteSimulator';
+import { aircraftManager } from './AircraftManager';
+import { financialEngine } from './FinancialEngine';
+import { competitorAI } from './CompetitorAI';
+
+const STAGE_ORDER: GameStage[] = ['startup', 'regional', 'national', 'international', 'global'];
+
+export class SimulationEngine {
+  /**
+   * Pure daily simulation step mutating a draft GameState (designed for Zustand Immer).
+   */
+  processDay(state: GameState): void {
+    if (state.isPaused || !state.isRunning || state.isBankrupt) return;
+
+    const prevDate = new Date(state.gameDate);
+    const nextDate = addDays(prevDate, 1);
+    state.gameDate = nextDate.toISOString();
+
+    const diff = DIFFICULTIES.find(d => d.id === state.difficulty) ?? DIFFICULTIES[1];
+    const currentMonthKey = getMonthYear(nextDate);
+
+    // If month rolled over, finalize previous month BEFORE resetting accumulator
+    if (prevDate.getMonth() !== nextDate.getMonth()) {
+      this.processMonthEnd(state, prevDate, diff.competitorAggressiveness);
+      state.currentMonthAccumulator = {
+        monthKey: currentMonthKey,
+        passengerRevenue: 0,
+        cargoRevenue: 0,
+        ancillaryRevenue: 0,
+        fuelExpense: 0,
+        maintenanceExpense: 0,
+        airportExpense: 0,
+        leasingExpense: 0,
+        salariesExpense: 0,
+        interestExpense: 0,
+        taxExpense: 0,
+        otherExpense: 0,
+        passengersCarried: 0,
+        flightsOperated: 0,
+      };
+    }
+
+    // 1. Update aircraft under maintenance (countdown)
+    for (const ac of state.fleet) {
+      if (ac.status === 'maintenance' && ac.maintenanceDaysRemaining > 0) {
+        ac.maintenanceDaysRemaining -= 1;
+        if (ac.maintenanceDaysRemaining <= 0) {
+          ac.maintenanceDaysRemaining = 0;
+          ac.condition = 1.0;
+          ac.status = ac.assignedRouteId ? 'active' : 'idle';
+          ac.maintenanceDueDate = addDays(nextDate, 90).toISOString();
+          if (ac.assignedRouteId) {
+            const route = state.routes.find(r => r.id === ac.assignedRouteId);
+            if (route && route.status === 'suspended') {
+              route.status = 'active';
+            }
+          }
+          this.pushNotification(state, {
+            type: 'success',
+            title: 'Maintenance Complete',
+            message: `${ac.registration} (${ac.modelName}) passed inspection and returned to service.`,
+            category: 'fleet',
+          });
+        }
+      }
+    }
+
+    // 2. Simulate each active route
+    const fleetMap = new Map(state.fleet.map(a => [a.id, a]));
+    let dailyDelayed = 0;
+    let dailyFlights = 0;
+
+    for (const route of state.routes) {
+      if (route.status !== 'active') continue;
+
+      const routeAcIds = route.assignedAircraftIds?.length
+        ? route.assignedAircraftIds
+        : route.assignedAircraftId
+          ? [route.assignedAircraftId]
+          : [];
+      const assignedAircraft = routeAcIds
+        .map(id => fleetMap.get(id))
+        .filter((a): a is NonNullable<typeof a> => !!a);
+      const origin = AIRPORTS_BY_IATA[route.originIata];
+      const dest = AIRPORTS_BY_IATA[route.destIata];
+
+      const res = routeSimulator.simulateRouteDay(
+        route,
+        assignedAircraft,
+        origin,
+        dest,
+        state.airline,
+        state.competitors,
+        state.hubs,
+        state.routes,
+        state.fuelPrice,
+        state.economyIndex,
+        nextDate,
+        diff.demandMultiplier,
+        diff.fuelCostMultiplier
+      );
+
+      // Update live route metrics
+      route.loadFactor = res.loadFactor;
+      route.economyLoadFactor = res.economyLF;
+      route.businessLoadFactor = res.businessLF;
+      route.firstLoadFactor = res.firstLF;
+      route.dailyDemand = res.dailyDemand;
+      route.connectingPassengers = res.connectingPassengers;
+      route.competitorCount = state.competitors.filter(
+        c => c.isActive && (c.routes.includes(`${route.originIata}-${route.destIata}`) || c.routes.includes(`${route.destIata}-${route.originIata}`))
+      ).length;
+
+      if (res.flightsFlown > 0) {
+        state.cash += res.profit;
+
+        // Rolling 30-day smoothing + cumulative stats
+        route.monthlyRevenue = Math.round(route.monthlyRevenue * (29 / 30) + res.totalRevenue);
+        route.monthlyExpenses = Math.round(route.monthlyExpenses * (29 / 30) + res.totalExpenses);
+        route.monthlyProfit = route.monthlyRevenue - route.monthlyExpenses;
+        route.monthlyFuelCost = Math.round(route.monthlyFuelCost * (29 / 30) + res.fuelCost);
+        route.monthlyAirportFees = Math.round(route.monthlyAirportFees * (29 / 30) + res.airportFees);
+        route.monthlyPassengers = Math.round(route.monthlyPassengers * (29 / 30) + res.passengers);
+
+        route.stats.totalFlights += res.flightsFlown;
+        route.stats.totalPassengers += res.passengers;
+        route.stats.totalCargoTonnes += res.cargoTonnes;
+        route.stats.totalRevenue += res.totalRevenue;
+        route.stats.totalExpenses += res.totalExpenses;
+        route.stats.netProfit += res.profit;
+        route.stats.delayedFlights += res.delayedFlights;
+        route.stats.cancelledFlights += res.cancelledFlights;
+        route.stats.co2Tonnes += res.co2Tonnes;
+        route.stats.onTimeRate = route.stats.totalFlights > 0
+          ? 1 - (route.stats.delayedFlights + route.stats.cancelledFlights) / route.stats.totalFlights
+          : 1;
+
+        // Accumulate monthly financial totals
+        state.currentMonthAccumulator.passengerRevenue += res.passengerRevenue;
+        state.currentMonthAccumulator.cargoRevenue += res.cargoRevenue;
+        state.currentMonthAccumulator.ancillaryRevenue += res.ancillaryRevenue;
+        state.currentMonthAccumulator.fuelExpense += res.fuelCost;
+        state.currentMonthAccumulator.airportExpense += res.airportFees;
+        state.currentMonthAccumulator.otherExpense += res.opsCost;
+        state.currentMonthAccumulator.passengersCarried += res.passengers;
+        state.currentMonthAccumulator.flightsOperated += res.flightsFlown;
+
+        state.totalPassengersAllTime += res.passengers;
+        state.totalFlightsAllTime += res.flightsFlown;
+
+        dailyFlights += res.flightsFlown;
+        dailyDelayed += res.delayedFlights + res.cancelledFlights;
+
+        // Per-aircraft wear & economics across all aircraft assigned to this route
+        for (const acRes of res.perAircraft) {
+          const ac = fleetMap.get(acRes.aircraftId);
+          if (!ac) continue;
+          const wear = aircraftManager.applyDailyWear(ac, acRes.flightHours);
+          const wasAlerted = ac.condition <= GAME_CONFIG.maintenanceAlertThreshold;
+          ac.condition = wear.condition;
+          ac.totalFlightHours = wear.totalFlightHours;
+          ac.ageYears = wear.ageYears;
+          ac.totalRevenueGenerated += acRes.revenue;
+          ac.totalFuelCost += acRes.fuelCost;
+          ac.utilizationRate = aircraftManager.calculateUtilizationRate(ac, state.routes);
+
+          const threshold = state.autoMaintenanceThreshold ?? 0.75;
+          if (state.autoMaintenance && ac.condition <= threshold && ac.status !== 'maintenance') {
+            const maintCost = aircraftManager.calculateMaintenanceCost(ac);
+            if (state.cash >= maintCost) {
+              state.cash -= maintCost;
+              ac.status = 'maintenance';
+              ac.maintenanceDaysRemaining = ac.condition < 0.4 ? 4 : 2;
+              ac.totalMaintenanceCost += maintCost;
+              ac.maintenanceHistory.unshift({
+                id: generateId(),
+                date: state.gameDate,
+                type: ac.condition < 0.4 ? 'heavy' : 'line',
+                cost: maintCost,
+                description: `Auto-maintenance (${Math.round(ac.condition * 100)}% condition)`,
+              });
+              state.currentMonthAccumulator.maintenanceExpense += maintCost;
+              state.transactions.unshift({
+                id: generateId(),
+                date: state.gameDate,
+                type: 'expense_maintenance',
+                amount: -maintCost,
+                description: `Auto-maintenance for ${ac.registration}`,
+                aircraftId: ac.id,
+              });
+              this.pushNotification(state, {
+                type: 'info',
+                title: `Auto-Maintenance: ${ac.registration}`,
+                message: `Sent to hangar for ${ac.maintenanceDaysRemaining}-day check ($${maintCost.toLocaleString()}).`,
+                category: 'fleet',
+              });
+              continue;
+            } else if (!wasAlerted) {
+              this.pushNotification(state, {
+                type: 'warning',
+                title: 'Auto-Maintenance Skipped',
+                message: `Not enough cash ($${maintCost.toLocaleString()} needed) to auto-maintain ${ac.registration}.`,
+                category: 'fleet',
+              });
+            }
+          }
+
+          if (wear.mustGround) {
+            ac.status = 'grounded';
+            const remainingActive = assignedAircraft.some(
+              other => other.id !== ac.id && other.status === 'active'
+            );
+            if (!remainingActive) {
+              route.status = 'suspended';
+            }
+            this.pushNotification(state, {
+              type: 'danger',
+              title: 'Aircraft Grounded!',
+              message: `${ac.registration} exceeded safety wear limits and was grounded. Schedule maintenance immediately.`,
+              category: 'fleet',
+            });
+          } else if (wear.needsAlert && !wasAlerted) {
+            this.pushNotification(state, {
+              type: 'warning',
+              title: 'Maintenance Recommended',
+              message: `${ac.registration} (${ac.modelName}) condition dropped below 80%.`,
+              category: 'fleet',
+            });
+          }
+        }
+      }
+    }
+
+    // 3. Daily fuel price drift
+    state.fuelPrice = financialEngine.applyFuelPriceFluctuation(state.fuelPrice);
+
+    // 4. Update airline reputation dynamically based on service quality, fleet condition & punctuality
+    if (state.airline && dailyFlights > 0) {
+      const otp = 1 - dailyDelayed / dailyFlights;
+      const avgCondition = state.fleet.length > 0
+        ? state.fleet.reduce((s, a) => s + a.condition, 0) / state.fleet.length
+        : 1.0;
+      const serviceTarget = 55 + state.airline.staff.serviceQualityLevel * 8;
+      const safetyTarget = Math.min(99, 65 + avgCondition * 34);
+      const punctualityTarget = Math.min(98, otp * 100);
+      const avgPriceRatio = state.routes.length > 0
+        ? state.routes.reduce((s, r) => s + r.referencePrice / Math.max(20, r.prices.economy), 0) / state.routes.length
+        : 1.0;
+      const valueTarget = Math.min(98, Math.max(30, 50 + avgPriceRatio * 28));
+
+      const b = state.airline.reputationBreakdown;
+      b.safety = Math.round(b.safety * 0.95 + safetyTarget * 0.05);
+      b.service = Math.round(b.service * 0.95 + serviceTarget * 0.05);
+      b.punctuality = Math.round(b.punctuality * 0.92 + punctualityTarget * 0.08);
+      b.value = Math.round(b.value * 0.95 + valueTarget * 0.05);
+      state.airline.reputation = Math.round((b.safety + b.service + b.punctuality + b.value) / 4);
+      state.airline.loyaltyScore = Math.round(state.airline.loyaltyScore * 0.98 + state.airline.reputation * 0.02);
+    }
+
+    // 5. Occasional random world event (~1.5% daily chance)
+    if (Math.random() < 0.015) {
+      this.triggerRandomWorldEvent(state, nextDate);
+    }
+
+    // 6. Check stage & achievements
+    this.evaluateStageAndAchievements(state, nextDate);
+  }
+
+  /**
+   * Monthly close: leases, payroll, hub fees, loan amortization, depreciation, taxes,
+   * P&L snapshot, and AI competitor decisions.
+   */
+  private processMonthEnd(state: GameState, closedMonthDate: Date, competitorAggroScale: number): void {
+    const acc = state.currentMonthAccumulator;
+    const diff = DIFFICULTIES.find(d => d.id === state.difficulty) ?? DIFFICULTIES[1];
+
+    // 1. Aircraft leases
+    let leasingCost = 0;
+    for (const ac of state.fleet) {
+      if (ac.ownership === 'leased') {
+        leasingCost += ac.monthlyLeaseCost;
+      } else {
+        // Monthly book depreciation
+        const dep = financialEngine.calculateMonthlyDepreciation(ac);
+        ac.currentValue = Math.max(ac.purchasePrice * 0.15, ac.currentValue - dep);
+      }
+    }
+
+    // 2. Staff payroll (scales slightly with fleet size)
+    if (state.airline) {
+      const targetPilots = Math.max(4, state.fleet.length * 4);
+      const targetCabin = Math.max(6, state.fleet.length * 8);
+      const targetEngineers = Math.max(2, state.fleet.length * 2);
+      const targetGround = Math.max(4, state.routes.length * 3);
+      state.airline.staff.pilots = Math.max(state.airline.staff.pilots, targetPilots);
+      state.airline.staff.cabinCrew = Math.max(state.airline.staff.cabinCrew, targetCabin);
+      state.airline.staff.engineers = Math.max(state.airline.staff.engineers, targetEngineers);
+      state.airline.staff.groundStaff = Math.max(state.airline.staff.groundStaff, targetGround);
+      state.airline.staff.monthlyPayroll = financialEngine.calculateMonthlyPayroll(state.airline.staff);
+    }
+    const payrollCost = state.airline?.staff.monthlyPayroll ?? 0;
+
+    // 3. Hub & marketing costs
+    const hubCosts = state.hubs.reduce((s, h) => s + h.monthlyHubCost, 0);
+    const marketingCost = state.airline?.marketingBudgetMonthly ?? 0;
+
+    // 4. Baseline fleet maintenance reserve
+    const baseMaint = state.fleet.reduce(
+      (s, a) => s + a.maintenanceCostPerHour * 18 * diff.maintenanceCostMultiplier,
+      0
+    );
+
+    // 5. Loan payments
+    let interestPaid = 0;
+    let principalPaid = 0;
+    for (const loan of state.loans) {
+      if (loan.remainingMonths <= 0) continue;
+      const interest = loan.remainingBalance * (loan.interestRate / 12);
+      const payment = Math.min(loan.remainingBalance + interest, loan.monthlyPayment);
+      const principal = Math.max(0, payment - interest);
+      loan.remainingBalance = Math.max(0, loan.remainingBalance - principal);
+      loan.remainingMonths = Math.max(0, loan.remainingMonths - 1);
+      interestPaid += interest;
+      principalPaid += principal;
+    }
+    state.loans = state.loans.filter(l => l.remainingBalance > 1 && l.remainingMonths > 0);
+
+    // Deduct monthly fixed obligations from cash
+    const totalMonthlyFixed = leasingCost + payrollCost + hubCosts + marketingCost + baseMaint + interestPaid + principalPaid;
+    state.cash -= totalMonthlyFixed;
+
+    // Tally monthly totals
+    const totalRevenue = acc.passengerRevenue + acc.cargoRevenue + acc.ancillaryRevenue;
+    const depreciation = state.fleet.reduce((s, a) => s + financialEngine.calculateMonthlyDepreciation(a), 0);
+    const totalMaintenance = acc.maintenanceExpense + baseMaint;
+    const totalAirport = acc.airportExpense + hubCosts;
+    const totalOther = acc.otherExpense + marketingCost;
+
+    const preTaxProfit =
+      totalRevenue -
+      (acc.fuelExpense + totalMaintenance + payrollCost + totalAirport + leasingCost + interestPaid + totalOther);
+    const taxes = financialEngine.calculateMonthlyTax(preTaxProfit);
+    state.cash -= taxes;
+
+    const totalExpenses =
+      acc.fuelExpense + totalMaintenance + payrollCost + totalAirport + leasingCost + depreciation + interestPaid + taxes + totalOther;
+    const netProfit = totalRevenue - totalExpenses;
+
+    const avgLF = state.routes.length > 0
+      ? state.routes.reduce((s, r) => s + r.loadFactor, 0) / state.routes.length
+      : 0;
+
+    const valuation = financialEngine.calculateCompanyValuation(
+      state.cash, state.fleet, state.routes, state.loans, state.monthlyReports
+    );
+
+    const report: FinancialReport = {
+      id: generateId(),
+      date: closedMonthDate.toISOString(),
+      monthLabel: getMonthYear(closedMonthDate),
+      passengerRevenue: Math.round(acc.passengerRevenue),
+      cargoRevenue: Math.round(acc.cargoRevenue),
+      ancillaryRevenue: Math.round(acc.ancillaryRevenue),
+      revenue: Math.round(totalRevenue),
+      expenses: {
+        fuel: Math.round(acc.fuelExpense),
+        maintenance: Math.round(totalMaintenance),
+        salaries: Math.round(payrollCost),
+        airport: Math.round(totalAirport),
+        leasing: Math.round(leasingCost),
+        depreciation: Math.round(depreciation),
+        loanInterest: Math.round(interestPaid),
+        taxes: Math.round(taxes),
+        other: Math.round(totalOther),
+      },
+      totalExpenses: Math.round(totalExpenses),
+      ebitda: Math.round(totalRevenue - (totalExpenses - depreciation - interestPaid - taxes)),
+      netProfit: Math.round(netProfit),
+      endingCash: Math.round(state.cash),
+      passengersCarried: acc.passengersCarried,
+      avgLoadFactor: avgLF,
+      companyValuation: valuation,
+    };
+
+    state.monthlyReports.push(report);
+    if (state.monthlyReports.length > 36) {
+      state.monthlyReports = state.monthlyReports.slice(-36);
+    }
+
+    // Record route history snapshots
+    for (const r of state.routes) {
+      r.history.push({
+        month: report.monthLabel,
+        loadFactor: r.loadFactor,
+        revenue: r.monthlyRevenue,
+        expenses: r.monthlyExpenses,
+        profit: r.monthlyProfit,
+      });
+      if (r.history.length > 12) r.history = r.history.slice(-12);
+    }
+
+    // 6. AI Competitors act independently
+    const aiOut = competitorAI.processMonth(
+      state.competitors,
+      state.routes,
+      AIRPORTS,
+      state.fuelPrice,
+      state.economyIndex,
+      competitorAggroScale
+    );
+    state.competitors = aiOut.competitors;
+    for (const n of aiOut.notifications) {
+      this.pushNotification(state, n);
+    }
+
+    // 7. Monthly summary notification
+    this.pushNotification(state, {
+      type: netProfit >= 0 ? 'success' : 'warning',
+      title: `${report.monthLabel} Financial Close`,
+      message: `Revenue: $${(totalRevenue / 1e6).toFixed(2)}M · Net ${netProfit >= 0 ? 'Profit' : 'Loss'}: ${netProfit >= 0 ? '+' : '-'}$${(Math.abs(netProfit) / 1e6).toFixed(2)}M`,
+      category: 'finance',
+    });
+
+    // 8. Low cash / Bankruptcy check
+    if (state.cash < -25_000_000) {
+      state.isBankrupt = true;
+      state.isPaused = true;
+      state.isRunning = false;
+      this.pushNotification(state, {
+        type: 'danger',
+        title: 'BANKRUPTCY DECLARED',
+        message: 'Cash reserves fell below -$25M. Creditors have grounded your airline.',
+        category: 'finance',
+      });
+    } else if (state.cash < 1_000_000) {
+      this.pushNotification(state, {
+        type: 'danger',
+        title: 'Low Cash Alert',
+        message: `Cash balance is down to $${Math.round(state.cash).toLocaleString()}. Consider taking a loan or adjusting routes.`,
+        category: 'finance',
+      });
+    }
+  }
+
+  private triggerRandomWorldEvent(state: GameState, date: Date): void {
+    const roll = Math.random();
+    let ev: GameEvent;
+    if (roll < 0.25) {
+      state.fuelPrice = Math.min(2.1, Math.round(state.fuelPrice * 1.15 * 1000) / 1000);
+      ev = {
+        id: generateId(),
+        date: date.toISOString(),
+        type: 'fuel_spike',
+        title: 'Jet Fuel Price Surge',
+        description: `Global crude supply tightness pushed jet fuel up 15% to $${state.fuelPrice.toFixed(2)}/L.`,
+      };
+      this.pushNotification(state, { type: 'warning', title: ev.title, message: ev.description, category: 'market' });
+    } else if (roll < 0.50) {
+      state.fuelPrice = Math.max(0.48, Math.round(state.fuelPrice * 0.88 * 1000) / 1000);
+      ev = {
+        id: generateId(),
+        date: date.toISOString(),
+        type: 'fuel_drop',
+        title: 'Jet Fuel Price Drop',
+        description: `Refinery surplus lowered jet fuel by 12% to $${state.fuelPrice.toFixed(2)}/L.`,
+      };
+      this.pushNotification(state, { type: 'success', title: ev.title, message: ev.description, category: 'market' });
+    } else if (roll < 0.75) {
+      state.economyIndex = Math.min(1.25, Math.round((state.economyIndex + 0.06) * 100) / 100);
+      ev = {
+        id: generateId(),
+        date: date.toISOString(),
+        type: 'economic_boom',
+        title: 'Global Travel Boom',
+        description: 'Strong consumer spending lifted global air travel demand by +6%.',
+      };
+      this.pushNotification(state, { type: 'success', title: ev.title, message: ev.description, category: 'market' });
+    } else {
+      state.economyIndex = Math.max(0.75, Math.round((state.economyIndex - 0.05) * 100) / 100);
+      ev = {
+        id: generateId(),
+        date: date.toISOString(),
+        type: 'economic_downturn',
+        title: 'Economic Slowdown',
+        description: 'Macroeconomic headwinds softened passenger demand by 5%.',
+      };
+      this.pushNotification(state, { type: 'warning', title: ev.title, message: ev.description, category: 'market' });
+    }
+    state.events.push(ev);
+    if (state.events.length > 50) state.events = state.events.slice(-50);
+  }
+
+  private evaluateStageAndAchievements(state: GameState, date: Date): void {
+    const activeRoutes = state.routes.filter(r => r.status === 'active');
+    const fleetSize = state.fleet.length;
+    const latestRev = state.monthlyReports.length > 0
+      ? state.monthlyReports[state.monthlyReports.length - 1].revenue
+      : activeRoutes.reduce((s, r) => s + r.monthlyRevenue, 0);
+
+    const destCountries = new Set<string>();
+    for (const r of activeRoutes) {
+      const o = AIRPORTS_BY_IATA[r.originIata];
+      const d = AIRPORTS_BY_IATA[r.destIata];
+      if (o) destCountries.add(o.countryCode);
+      if (d) destCountries.add(d.countryCode);
+    }
+
+    let highestStage: GameStage = 'startup';
+    for (const req of STAGE_REQUIREMENTS) {
+      if (
+        activeRoutes.length >= req.minRoutes &&
+        fleetSize >= req.minFleet &&
+        latestRev >= req.minMonthlyRevenue &&
+        destCountries.size >= req.minDestinationCountries
+      ) {
+        highestStage = req.stage;
+      }
+    }
+
+    if (STAGE_ORDER.indexOf(highestStage) > STAGE_ORDER.indexOf(state.gameStage)) {
+      state.gameStage = highestStage;
+      const reqInfo = STAGE_REQUIREMENTS.find(r => r.stage === highestStage);
+      this.pushNotification(state, {
+        type: 'success',
+        title: `Promoted: ${reqInfo?.label ?? highestStage}!`,
+        message: `Your airline has grown to ${reqInfo?.label}. New hub slots and expansion opportunities unlocked!`,
+        category: 'stage',
+      });
+    }
+
+    // Unlock achievements
+    const checkUnlock = (id: string, condition: boolean, progress: number) => {
+      const ach = state.achievements.find((a: Achievement) => a.id === id);
+      if (!ach) return;
+      ach.progress = Math.min(1, progress);
+      if (condition && !ach.unlocked) {
+        ach.unlocked = true;
+        ach.unlockedAt = date.toISOString();
+        this.pushNotification(state, {
+          type: 'success',
+          title: `Achievement Unlocked: ${ach.title}`,
+          message: ach.description,
+          category: 'achievement',
+        });
+      }
+    };
+
+    checkUnlock('first_flight', state.routes.length >= 1, state.routes.length);
+    checkUnlock('fleet_5', fleetSize >= 5, fleetSize / 5);
+    checkUnlock('fleet_25', fleetSize >= 25, fleetSize / 25);
+    checkUnlock('fleet_100', fleetSize >= 100, fleetSize / 100);
+    checkUnlock('widebody_first', state.fleet.some(a => a.category === 'wide-body' || a.category === 'long-haul'), 0);
+    checkUnlock('international', activeRoutes.some(r => r.type === 'international'), 0);
+    checkUnlock('load_factor_90', activeRoutes.some(r => r.loadFactor >= 0.90), 0);
+    checkUnlock('profit_first', state.monthlyReports.some(r => r.netProfit > 0), 0);
+    checkUnlock('million_revenue', state.monthlyReports.some(r => r.revenue >= 1_000_000), latestRev / 1_000_000);
+    checkUnlock('stage_regional', STAGE_ORDER.indexOf(state.gameStage) >= 1, 0);
+    checkUnlock('stage_national', STAGE_ORDER.indexOf(state.gameStage) >= 2, 0);
+    checkUnlock('stage_international', STAGE_ORDER.indexOf(state.gameStage) >= 3, 0);
+    checkUnlock('stage_global', STAGE_ORDER.indexOf(state.gameStage) >= 4, 0);
+    const daysElapsed = (date.getTime() - new Date(state.startDate).getTime()) / (1000 * 60 * 60 * 24);
+    checkUnlock('survive_1_year', daysElapsed >= 365, daysElapsed / 365);
+
+    this.evaluateLevels(state);
+  }
+
+  /**
+   * Evaluate player's current level objectives and grant level-up rewards immediately.
+   */
+  public evaluateLevels(state: GameState): void {
+    if (!state.airline || state.isBankrupt) return;
+    if (!state.currentLevel) state.currentLevel = 1;
+    if (!state.completedLevels) state.completedLevels = [];
+
+    const valuation = financialEngine.calculateCompanyValuation(
+      state.cash,
+      state.fleet,
+      state.routes,
+      state.loans,
+      state.monthlyReports
+    );
+
+    // Allow multi-level progression if an action fulfills multiple sequential tiers
+    while (state.currentLevel <= LEVEL_DEFINITIONS.length) {
+      const def = LEVEL_DEFINITIONS.find(l => l.level === state.currentLevel);
+      if (!def) break;
+
+      const allMet = def.objectives.every(
+        obj => getLevelMetricValue(obj.metric, state, valuation) >= obj.target
+      );
+      if (!allMet) break;
+
+      if (!state.completedLevels.includes(def.level)) {
+        state.completedLevels.push(def.level);
+        state.cash += def.rewardCash;
+        state.airline.reputation = Math.min(100, state.airline.reputation + def.rewardReputation);
+        state.transactions.unshift({
+          id: generateId(),
+          date: state.gameDate,
+          type: 'subsidy',
+          amount: def.rewardCash,
+          description: `Level ${def.level} Completed (${def.title}) — Bonus Reward`,
+        });
+        this.pushNotification(state, {
+          type: 'success',
+          title: `Level ${def.level} Complete: ${def.title}!`,
+          message: `Reward: +$${(def.rewardCash / 1_000_000).toFixed(2)}M cash & +${def.rewardReputation} reputation.`,
+          category: 'stage',
+        });
+      }
+
+      state.currentLevel = def.level + 1;
+    }
+  }
+
+  private pushNotification(
+    state: GameState,
+    n: Omit<GameNotification, 'id' | 'timestamp' | 'read'>
+  ): void {
+    state.notifications.unshift({
+      ...n,
+      id: generateId(),
+      timestamp: state.gameDate,
+      read: false,
+    });
+    if (state.notifications.length > 60) {
+      state.notifications = state.notifications.slice(0, 60);
+    }
+  }
+}
+
+export const simulationEngine = new SimulationEngine();

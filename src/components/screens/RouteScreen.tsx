@@ -1,0 +1,217 @@
+'use client';
+// src/components/screens/RouteScreen.tsx
+import { useState, useMemo } from 'react';
+import { Map, Plus, Plane, ChevronRight, Globe } from 'lucide-react';
+import { Card, CardBody } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Badge } from '../ui/Badge';
+import { ProgressBar } from '../ui/ProgressBar';
+import { useRoutes } from '../../hooks/useRoutes';
+import { useUIStore } from '../../store/uiStore';
+import { cn, getCountryFlag, formatTicketPrice } from '../../lib/utils';
+import OpenRouteModal from '../routes/OpenRouteModal';
+import RouteDetail from '../routes/RouteDetail';
+import { useTranslation } from '../../lib/i18n';
+
+export function RouteScreen() {
+  const { t } = useTranslation();
+  const { routes, stats } = useRoutes();
+  const {
+    selectedRouteId,
+    selectRoute,
+    modals,
+    openModal,
+    closeModal,
+    preselectedOriginIata,
+    clearPreselectedOrigin,
+    ticketCurrency,
+    setTicketCurrency,
+  } = useUIStore();
+
+  const [filterType, setFilterType] = useState<'all' | 'domestic' | 'international' | 'cargo'>('all');
+  const [search, setSearch] = useState('');
+
+  const filteredRoutes = useMemo(() => {
+    return routes.filter(r => {
+      if (filterType !== 'all' && r.type !== filterType) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        return (
+          r.originIata.toLowerCase().includes(q) ||
+          r.destIata.toLowerCase().includes(q) ||
+          r.flightNumber.toLowerCase().includes(q) ||
+          (r.origin?.city.toLowerCase().includes(q) ?? false) ||
+          (r.dest?.city.toLowerCase().includes(q) ?? false)
+        );
+      }
+      return true;
+    });
+  }, [routes, filterType, search]);
+
+  const selectedRoute = routes.find(r => r.id === selectedRouteId) ?? null;
+
+  return (
+    <div className="flex h-full bg-[#0a0f1e] overflow-hidden">
+      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-slate-100">{t('routesTitle')}</h1>
+            <p className="text-sm text-slate-500 mt-0.5">{stats.active} {t('routesSubtitle')}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Ticket currency toggle */}
+            <div className="flex gap-1 bg-[#111827] border border-[#1e293b] p-1 rounded-lg">
+              {(['USD', 'IDR'] as const).map(cur => (
+                <button
+                  key={cur}
+                  onClick={() => setTicketCurrency(cur)}
+                  className={cn(
+                    'px-2.5 py-1 rounded text-xs font-semibold transition-all',
+                    ticketCurrency === cur ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                  )}
+                >
+                  {cur === 'USD' ? '$ USD' : 'Rp IDR'}
+                </button>
+              ))}
+            </div>
+            <Button onClick={() => openModal('openRoute')}>
+              <Plus className="w-4 h-4" /> {t('openNewRouteBtn')}
+            </Button>
+          </div>
+        </div>
+
+        {/* Summary Stats */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {[
+            { label: t('activeRoutesLabel'), value: stats.active, color: 'text-emerald-400' },
+            { label: t('suspendedLabel'), value: stats.suspended, color: 'text-amber-400' },
+            { label: t('profitableLabel'), value: stats.profitable, color: 'text-blue-400' },
+            { label: t('avgLoadFactor'), value: `${Math.round(stats.avgLoadFactor * 100)}%`, color: stats.avgLoadFactor >= 0.7 ? 'text-emerald-400' : 'text-amber-400' },
+          ].map(s => (
+            <Card key={s.label}>
+              <CardBody className="p-4">
+                <p className="text-xs text-slate-500 mb-1">{s.label}</p>
+                <p className={cn('text-2xl font-bold font-mono', s.color)}>{s.value}</p>
+              </CardBody>
+            </Card>
+          ))}
+        </div>
+
+        {/* Filters */}
+        <div className="flex flex-wrap gap-3 items-center">
+          <div className="flex gap-1 bg-[#111827] border border-[#1e293b] p-1 rounded-lg">
+            {(['all', 'domestic', 'international', 'cargo'] as const).map(f => (
+              <button
+                key={f}
+                onClick={() => setFilterType(f)}
+                className={cn(
+                  'px-3 py-1.5 rounded text-xs font-medium capitalize transition-all',
+                  filterType === f ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                )}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            placeholder="Filter by IATA, city, or flight #..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="flex-1 min-w-48 bg-[#111827] border border-[#1e293b] rounded-lg px-4 py-2 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-blue-500 text-sm"
+          />
+        </div>
+
+        {/* Route Cards */}
+        {filteredRoutes.length === 0 ? (
+          <Card>
+            <CardBody className="text-center py-16 text-slate-600">
+              <Map className="w-12 h-12 mx-auto mb-3 opacity-30" />
+              <p className="text-sm font-medium text-slate-500 mb-2">{t('noRoutesFound')}</p>
+              <p className="text-xs text-slate-600 mb-4">{t('noRoutesHint')}</p>
+              <Button onClick={() => openModal('openRoute')}><Plus className="w-4 h-4" /> {t('openFirstRouteAction')}</Button>
+            </CardBody>
+          </Card>
+        ) : (
+          <div className="space-y-3">
+            {filteredRoutes.map(route => (
+              <Card
+                key={route.id}
+                hover
+                onClick={() => selectRoute(selectedRouteId === route.id ? null : route.id)}
+                className={cn(selectedRouteId === route.id && 'border-blue-500 ring-1 ring-blue-500/30')}
+              >
+                <CardBody className="p-4">
+                  <div className="flex items-center gap-4">
+                    <div className="text-center min-w-[110px]">
+                      <div className="flex items-center gap-1.5 justify-center">
+                        <span>{getCountryFlag(route.origin?.countryCode ?? '')}</span>
+                        <span className="text-sm font-bold text-slate-100 font-mono">{route.originIata}</span>
+                        <Plane className="w-3 h-3 text-blue-400 rotate-90" />
+                        <span className="text-sm font-bold text-slate-100 font-mono">{route.destIata}</span>
+                        <span>{getCountryFlag(route.dest?.countryCode ?? '')}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">{route.flightNumber} · {route.distanceFormatted}</p>
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge variant={route.status === 'active' ? 'active' : 'warning'} dot>
+                          {route.status}
+                        </Badge>
+                        <span className="text-xs text-slate-400">
+                          {route.frequencyPerWeek}x/wk · {route.aircraftList.length} aircraft ({route.totalSeatsPerFlight} seats)
+                        </span>
+                        <span className="text-xs text-slate-500 capitalize flex items-center gap-1">
+                          <Globe size={11} /> {route.type}
+                        </span>
+                        {route.aircraftList.length > 0 && (
+                          <span className="text-xs text-sky-400 font-mono truncate">
+                            {route.aircraftList.slice(0, 2).map(a => a.registration).join(', ')}
+                            {route.aircraftList.length > 2 ? ` +${route.aircraftList.length - 2}` : ''}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2">
+                        <ProgressBar
+                          value={Math.round(route.loadFactor * 100)}
+                          size="sm"
+                          color="auto"
+                          label={`Load Factor: ${Math.round(route.loadFactor * 100)}% · Econ ${formatTicketPrice(route.prices.economy, ticketCurrency)} · Demand ${route.dailyDemand}/d`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="text-right hidden md:block">
+                      <p className={cn('text-sm font-bold font-mono', route.isProfitable ? 'text-emerald-400' : 'text-red-400')}>
+                        {route.isProfitable ? '+' : ''}{route.profitFormatted}/mo
+                      </p>
+                      <p className="text-xs text-slate-500">Rev: {route.revenueFormatted}</p>
+                    </div>
+
+                    <ChevronRight className="w-4 h-4 text-slate-600" />
+                  </div>
+                </CardBody>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {selectedRoute && (
+        <RouteDetail route={selectedRoute} onClose={() => selectRoute(null)} />
+      )}
+
+      <OpenRouteModal
+        isOpen={modals.openRoute}
+        initialOriginIata={preselectedOriginIata}
+        onClose={() => {
+          closeModal('openRoute');
+          clearPreselectedOrigin();
+        }}
+      />
+    </div>
+  );
+}
+
+export default RouteScreen;
