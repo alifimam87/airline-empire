@@ -6,6 +6,7 @@ export type ActiveView =
   | 'dashboard'
   | 'fleet'
   | 'routes'
+  | 'flight-schedule'
   | 'airports'
   | 'finance'
   | 'world-map'

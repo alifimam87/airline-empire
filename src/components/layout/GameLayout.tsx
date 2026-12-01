@@ -12,6 +12,7 @@ import { useSimulation } from '../../hooks/useSimulation';
 import { DashboardScreen } from '../screens/DashboardScreen';
 import { FleetScreen } from '../screens/FleetScreen';
 import { RouteScreen } from '../screens/RouteScreen';
+import { FlightScheduleScreen } from '../screens/FlightScheduleScreen';
 import { AirportScreen } from '../screens/AirportScreen';
 import { FinanceScreen } from '../screens/FinanceScreen';
 import { MapScreen } from '../screens/MapScreen';
@@ -45,6 +46,7 @@ export default function GameLayout() {
       case 'dashboard': return <DashboardScreen />;
       case 'fleet': return <FleetScreen />;
       case 'routes': return <RouteScreen />;
+      case 'flight-schedule': return <FlightScheduleScreen />;
       case 'airports': return <AirportScreen />;
       case 'finance': return <FinanceScreen />;
       case 'world-map': return <MapScreen />;

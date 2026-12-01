@@ -1,7 +1,7 @@
 'use client';
 // src/components/screens/RouteScreen.tsx
 import { useState, useMemo } from 'react';
-import { Map, Plus, Plane, ChevronRight, Globe } from 'lucide-react';
+import { Map, Plus, Plane, ChevronRight, Globe, CalendarClock } from 'lucide-react';
 import { Card, CardBody } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -19,6 +19,7 @@ export function RouteScreen() {
   const {
     selectedRouteId,
     selectRoute,
+    setView,
     modals,
     openModal,
     closeModal,
@@ -188,6 +189,20 @@ export function RouteScreen() {
                       </p>
                       <p className="text-xs text-slate-500">Rev: {route.revenueFormatted}</p>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectRoute(route.id);
+                        setView('flight-schedule');
+                      }}
+                      title={t('navSchedule')}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#0a0f1e] border border-[#1e293b] hover:border-blue-500 text-xs font-medium text-sky-400 flex items-center gap-1 shrink-0"
+                    >
+                      <CalendarClock className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{t('navSchedule')}</span>
+                    </button>
 
                     <ChevronRight className="w-4 h-4 text-slate-600" />
                   </div>

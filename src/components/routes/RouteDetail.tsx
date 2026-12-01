@@ -45,6 +45,8 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
   } = useGameStore();
   const ticketCurrency = useUIStore(s => s.ticketCurrency);
   const language = useUIStore(s => s.language);
+  const selectRoute = useUIStore(s => s.selectRoute);
+  const setView = useUIStore(s => s.setView);
   const isId = language === 'id';
 
   const [currentHour, setCurrentHour] = useState(6);
@@ -255,6 +257,18 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
                   ))}
                 </select>
               </div>
+
+              <Button
+                size="xs"
+                variant="primary"
+                className="w-full"
+                onClick={() => {
+                  selectRoute(route.id);
+                  setView('flight-schedule');
+                }}
+              >
+                <Clock size={12} /> {isId ? 'Buka Tampilan Jadwal Lengkap & Rotasi Pesawat' : 'Open Full Flight Schedule & Rotation View'}
+              </Button>
             </div>
 
             <div className="space-y-2.5">
