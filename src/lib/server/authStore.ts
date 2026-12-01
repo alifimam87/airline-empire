@@ -34,7 +34,9 @@ export interface CloudSaveBundle {
   updatedAt: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), '.data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join('/tmp', 'airline-empire-data')
+  : path.join(process.cwd(), '.data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SAVES_DIR = path.join(DATA_DIR, 'saves');
 
