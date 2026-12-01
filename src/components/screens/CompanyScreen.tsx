@@ -1,7 +1,7 @@
 'use client';
 // src/components/screens/CompanyScreen.tsx
 import { useState } from 'react';
-import { Briefcase, Award, TrendingUp, Star, Users, Sliders } from 'lucide-react';
+import { Briefcase, Award, TrendingUp, Star, Users, Sliders, Lock, Building } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
@@ -10,27 +10,37 @@ import { useGameStore } from '../../store/gameStore';
 import { useFinancials } from '../../hooks/useFinancials';
 import { useFleet } from '../../hooks/useFleet';
 import { useRoutes } from '../../hooks/useRoutes';
+import { isFeatureUnlocked } from '../../engine/LevelSystem';
 import { formatCurrency, dateToGameDate, cn } from '../../lib/utils';
 import { STAGE_REQUIREMENTS } from '../../data/gameConfig';
 import { useTranslation } from '../../lib/i18n';
 
 export function CompanyScreen() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const {
     airline,
     gameStage,
     gameDate,
     achievements,
+    playerLevel,
+    isSandboxMode,
+    cash,
+    subsidiaries,
     updateAirlineProfile,
     updateServiceQuality,
     updateSalaryMultiplier,
+    foundSubsidiary,
   } = useGameStore();
-  const { companyValuation, totalRevenue, cash } = useFinancials();
+  const { companyValuation, totalRevenue } = useFinancials();
   const { stats: fleetStats } = useFleet();
   const { stats: routeStats } = useRoutes();
 
   const [sloganDraft, setSloganDraft] = useState(airline?.slogan ?? '');
   const [marketingDraft, setMarketingDraft] = useState(airline?.marketingBudgetMonthly ?? 25_000);
+  const [subName, setSubName] = useState('');
+  const [subFocus, setSubFocus] = useState<'regional' | 'low_cost' | 'cargo'>('regional');
+  const subsidiariesUnlocked = isFeatureUnlocked('subsidiaries', playerLevel, isSandboxMode);
+  const isId = language === 'id';
 
   if (!airline) {
     return (
@@ -206,6 +216,71 @@ export function CompanyScreen() {
           </CardBody>
         </Card>
       </div>
+
+      {/* Airline Subsidiaries (Level 45 Unlock) */}
+      <Card>
+        <CardHeader>
+          <CardTitle icon={<Building className="w-4 h-4 text-sky-400" />}>
+            {isId ? 'Anak Perusahaan Maskapai' : 'Airline Subsidiaries'}
+          </CardTitle>
+          <span className="text-xs font-mono text-slate-400">
+            {subsidiariesUnlocked ? `${subsidiaries.length} active` : '🔒 Lv.45'}
+          </span>
+        </CardHeader>
+        <CardBody className="space-y-3">
+          {!subsidiariesUnlocked ? (
+            <p className="text-xs text-slate-400 flex items-center gap-2">
+              <Lock size={14} className="text-amber-400 shrink-0" />
+              {isId
+                ? 'Terkunci — Capai Player Level 45 untuk mendirikan anak perusahaan regional, LCC, atau kargo ($25M modal pendirian).'
+                : 'Locked — Reach Player Level 45 to launch airline subsidiaries ($25M setup capital, recurring monthly income).'}
+            </p>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={subName}
+                  onChange={e => setSubName(e.target.value)}
+                  placeholder={isId ? 'Nama anak perusahaan...' : 'Subsidiary name...'}
+                  className="flex-1 min-w-44 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-3 py-1.5 text-xs text-slate-200"
+                />
+                <select
+                  value={subFocus}
+                  onChange={e => setSubFocus(e.target.value as 'regional' | 'low_cost' | 'cargo')}
+                  className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-3 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="regional">Regional (+$1.4M/mo)</option>
+                  <option value="low_cost">Low-Cost (+$1.9M/mo)</option>
+                  <option value="cargo">Cargo (+$2.4M/mo)</option>
+                </select>
+                <Button
+                  size="xs"
+                  disabled={cash < 25_000_000 || subName.trim().length < 3}
+                  onClick={() => {
+                    if (foundSubsidiary(subName, subFocus)) setSubName('');
+                  }}
+                >
+                  Launch ($25M)
+                </Button>
+              </div>
+
+              {subsidiaries.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  {subsidiaries.map(sub => (
+                    <div key={sub.id} className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-3 text-xs">
+                      <p className="font-semibold text-slate-100">{sub.name}</p>
+                      <p className="text-slate-400 capitalize mt-0.5">
+                        {sub.focus.replace('_', ' ')} · <span className="text-emerald-400 font-mono">+{formatCurrency(sub.monthlyContribution, 'USD', true)}/mo</span>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </CardBody>
+      </Card>
 
       {/* Achievements */}
       <Card>

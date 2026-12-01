@@ -3,7 +3,7 @@
 import type { GameStage, GameState, LevelDefinition, LevelMetric } from '../types';
 
 export interface DifficultyConfig {
-  id: 'easy' | 'normal' | 'hard';
+  id: 'easy' | 'normal' | 'hard' | 'sandbox';
   label: string;
   description: string;
   startingCapital: number;
@@ -47,6 +47,17 @@ export const DIFFICULTIES: DifficultyConfig[] = [
     competitorAggressiveness: 0.9,
     maintenanceCostMultiplier: 1.2,
     fuelCostMultiplier: 1.15,
+  },
+  {
+    id: 'sandbox',
+    label: '🟣 Sandbox',
+    description: 'Start with $150M capital & all milestone features unlocked from Level 1 (XP still tracks).',
+    startingCapital: 150_000_000,
+    loanInterestMultiplier: 0.7,
+    demandMultiplier: 1.1,
+    competitorAggressiveness: 0.5,
+    maintenanceCostMultiplier: 0.85,
+    fuelCostMultiplier: 0.9,
   },
 ];
 
@@ -152,7 +163,7 @@ export const GAME_CONFIG = {
   maintenanceCostBase: 500,              // USD per hour min cost
 
   // Game timing
-  realSecondsPerGameDay: 60,            // at 1x speed: 60 real seconds = 1 game day
+  realSecondsPerGameDay: 30,            // at 1x speed: 30 real seconds = 1 game day
   maxGameSpeed: 8,
 
   // Airport
@@ -196,6 +207,7 @@ export const ACHIEVEMENT_DEFINITIONS = [
   { id: 'load_factor_90', title: 'Full House', description: 'Achieve 90%+ load factor on any route', icon: '🎫' },
   { id: 'debt_free', title: 'Debt Free', description: 'Pay off all loans', icon: '🏆' },
   { id: 'survive_1_year', title: 'Year One', description: 'Keep your airline running for 1 year', icon: '📅' },
+  { id: 'aviation_empire', title: 'Aviation Empire', description: 'Reach Player Level 50', icon: '👑' },
 ];
 
 export const LEVEL_DEFINITIONS: LevelDefinition[] = [

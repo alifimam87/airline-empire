@@ -30,7 +30,7 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
   const routes = useGameStore((s) => s.routes);
   const competitors = useGameStore((s) => s.competitors);
   const gameStage = useGameStore((s) => s.gameStage);
-  const currentLevel = useGameStore((s) => s.currentLevel ?? 1);
+  const playerLevel = useGameStore((s) => s.playerLevel ?? 1);
   const cash = useGameStore((s) => s.cash);
   const { netProfit } = useFinancials();
 
@@ -76,8 +76,8 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
             <span className="w-1.5 h-1.5 rounded-full bg-[#3b82f6] animate-pulse" />
             {stageLabel}
           </span>
-          <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-bold bg-amber-900/30 border border-amber-700/50 text-amber-300 font-mono">
-            Lv.{Math.min(30, currentLevel)}
+          <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-bold bg-blue-900/30 border border-blue-700/50 text-sky-300 font-mono">
+            Lv.{playerLevel}/50
           </span>
         </div>
       </div>

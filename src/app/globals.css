@@ -48,11 +48,27 @@ body {
   background: var(--accent-blue);
 }
 
-/* ─── Smooth Transitions ─── */
-* {
+/* ─── Smooth Transitions (exclude Leaflet map elements so 60fps plane animations stay crisp) ─── */
+*:not(.leaflet-container):not(.leaflet-container *) {
   transition-property: color, background-color, border-color, box-shadow, opacity, transform;
-  transition-duration: 150ms;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.leaflet-marker-icon,
+.airline-plane-icon,
+.airline-plane-icon * {
+  transition: none !important;
+  will-change: transform;
+}
+
+@keyframes levelUpSlideIn {
+  0% { opacity: 0; transform: translateY(-14px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.animate-level-up {
+  animation: levelUpSlideIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* ─── Aviation Grid Texture ─── */

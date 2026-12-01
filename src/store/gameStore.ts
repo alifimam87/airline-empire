@@ -21,11 +21,21 @@ import { AIRPORTS, AIRPORTS_BY_IATA } from '../data/airports';
 import { AIRCRAFT_MODELS_BY_ID } from '../data/aircraft';
 import { createInitialCompetitors } from '../data/competitors';
 import { ACHIEVEMENT_DEFINITIONS, GAME_CONFIG } from '../data/gameConfig';
+import { XP_REWARDS } from '../data/levelConfig';
 import { simulationEngine } from '../engine/SimulationEngine';
 import { aircraftManager } from '../engine/AircraftManager';
 import { routeSimulator } from '../engine/RouteSimulator';
 import { financialEngine } from '../engine/FinancialEngine';
 import { marketSimulator } from '../engine/MarketSimulator';
+import {
+  createEmptyXpProgress,
+  evaluateFleetExpansionXp,
+  evaluateRouteOpeningXp,
+  getRouteLockReason,
+  grantUniqueObjectiveXp,
+  isAircraftCategoryUnlocked,
+  isFeatureUnlocked,
+} from '../engine/LevelSystem';
 import { addDays, generateId, getMonthYear } from '../lib/utils';
 
 export interface GameStore extends GameState {
@@ -71,6 +81,14 @@ export interface GameStore extends GameState {
   upgradeGroundHandling: (iata: string) => boolean;
   buyHubSlots: (iata: string, count: number) => boolean;
 
+  // Progression Unlocks: Codeshare, Alliance & Subsidiaries
+  signCodeshare: (competitorId: string) => boolean;
+  cancelCodeshare: (competitorId: string) => void;
+  joinAlliance: (allianceName: string) => boolean;
+  leaveAlliance: () => void;
+  foundSubsidiary: (name: string, focus: 'regional' | 'low_cost' | 'cargo') => boolean;
+  dismissLevelUp: (id: string) => void;
+
   // Finance
   takeLoan: (amount: number, interestRate: number, termMonths: number) => void;
   repayLoan: (loanId: string, amount: number) => boolean;
@@ -107,6 +125,15 @@ function makeInitialState(): GameState {
     gameStage: 'startup',
     currentLevel: 1,
     completedLevels: [],
+    playerLevel: 1,
+    playerXp: 0,
+    totalXpEarned: 0,
+    xpProgress: createEmptyXpProgress(),
+    pendingLevelUps: [],
+    isSandboxMode: false,
+    codesharePartners: [],
+    allianceName: null,
+    subsidiaries: [],
     cash: 0,
     loans: [],
     transactions: [],
@@ -171,6 +198,7 @@ export const useGameStore = create<GameStore>()(
           initialStaff.monthlyPayroll = financialEngine.calculateMonthlyPayroll(initialStaff);
 
           state.difficulty = setup.difficulty;
+          state.isSandboxMode = setup.difficulty === 'sandbox';
           state.cash = setup.startingCapital;
           state.airline = {
             id: generateId(),
@@ -245,6 +273,9 @@ export const useGameStore = create<GameStore>()(
             }
           }
 
+          state.xpProgress.peakFleetCount = state.fleet.length;
+          state.xpProgress.peakSeatCapacity = state.fleet.reduce((s, a) => s + a.totalSeats, 0);
+
           state.isRunning = true;
           state.isPaused = false;
           state.notifications.unshift({
@@ -252,7 +283,7 @@ export const useGameStore = create<GameStore>()(
             timestamp: START_ISO,
             type: 'success',
             title: `${setup.name} Founded!`,
-            message: `Headquarters established at ${hubAirport.name} (${hubAirport.iata}). Complete Level 1 to earn your first bonus!`,
+            message: `Headquarters established at ${hubAirport.name} (${hubAirport.iata}). Earn XP from flights and route expansion to unlock Level 1–50 milestones!`,
             read: false,
             category: 'stage',
           });
@@ -338,6 +369,15 @@ export const useGameStore = create<GameStore>()(
         set(() => ({
           ...makeInitialState(),
           ...saved,
+          playerLevel: saved.playerLevel ?? 1,
+          playerXp: saved.playerXp ?? 0,
+          totalXpEarned: saved.totalXpEarned ?? 0,
+          xpProgress: saved.xpProgress ?? createEmptyXpProgress(),
+          pendingLevelUps: saved.pendingLevelUps ?? [],
+          isSandboxMode: saved.isSandboxMode ?? (saved.difficulty === 'sandbox'),
+          codesharePartners: saved.codesharePartners ?? [],
+          allianceName: saved.allianceName ?? null,
+          subsidiaries: saved.subsidiaries ?? [],
           airports: [],
         }));
       },
@@ -347,7 +387,10 @@ export const useGameStore = create<GameStore>()(
         const qty = Math.max(1, Math.min(50, Math.floor(quantity)));
         if (!model) return false;
 
-        const { cash, airline, gameDate } = get();
+        const { cash, airline, gameDate, playerLevel, isSandboxMode } = get();
+        if (!isAircraftCategoryUnlocked(model.category, playerLevel, isSandboxMode)) {
+          return false;
+        }
         const unitPrice = isUsed ? model.usedPrice : model.price;
         const unitDeposit = ownership === 'leased'
           ? (isUsed ? Math.round(model.monthlyLease * 0.72) : model.monthlyLease)
@@ -398,6 +441,7 @@ export const useGameStore = create<GameStore>()(
             category: 'fleet',
           });
           simulationEngine.evaluateLevels(state);
+          evaluateFleetExpansionXp(state);
         });
 
         return true;
@@ -665,6 +709,16 @@ export const useGameStore = create<GameStore>()(
         const refPrice = marketSimulator.calculateReferencePrice(distanceKm, 'economy');
         const isInternational = origin.countryCode !== dest.countryCode;
         const allCargo = assignedList.length > 0 && assignedList.every(a => a.category === 'cargo');
+        const lockCheck = getRouteLockReason(
+          origin,
+          dest,
+          distanceKm,
+          allCargo,
+          stateSnap.playerLevel,
+          stateSnap.isSandboxMode
+        );
+        if (lockCheck.locked) return false;
+
         const routeType = allCargo
           ? 'cargo'
           : isInternational ? 'international' : 'domestic';
@@ -753,6 +807,7 @@ export const useGameStore = create<GameStore>()(
             category: 'route',
           });
           simulationEngine.evaluateLevels(state);
+          evaluateRouteOpeningXp(state, origin, dest);
         });
 
         return true;
@@ -835,6 +890,7 @@ export const useGameStore = create<GameStore>()(
 
       openSecondaryHub(iata) {
         const snap = get();
+        if (!isFeatureUnlocked('hub_management', snap.playerLevel, snap.isSandboxMode)) return false;
         const airport = AIRPORTS_BY_IATA[iata];
         if (!airport || snap.hubs.some(h => h.iata === iata)) return false;
 
@@ -878,6 +934,7 @@ export const useGameStore = create<GameStore>()(
             category: 'route',
           });
           simulationEngine.evaluateLevels(state);
+          grantUniqueObjectiveXp(state, `hub:open:${iata}`, XP_REWARDS.hubExpansion, `Opened hub ${iata}`);
         });
         return true;
       },
@@ -891,10 +948,12 @@ export const useGameStore = create<GameStore>()(
       },
 
       upgradeGroundHandling(iata) {
-        const hub = get().hubs.find(h => h.iata === iata);
+        const snap = get();
+        if (!isFeatureUnlocked('hub_management', snap.playerLevel, snap.isSandboxMode)) return false;
+        const hub = snap.hubs.find(h => h.iata === iata);
         if (!hub || hub.groundHandlingLevel >= 3) return false;
         const cost = hub.groundHandlingLevel === 1 ? 1_500_000 : 3_500_000;
-        if (get().cash < cost) return false;
+        if (snap.cash < cost) return false;
 
         set((state) => {
           const target = state.hubs.find(h => h.iata === iata);
@@ -909,17 +968,25 @@ export const useGameStore = create<GameStore>()(
             amount: -cost,
             description: `Upgraded ground handling at ${iata} to Level ${target.groundHandlingLevel}`,
           });
+          grantUniqueObjectiveXp(
+            state,
+            `hub:gh:${iata}:${target.groundHandlingLevel}`,
+            XP_REWARDS.hubExpansion,
+            `Upgraded hub handling at ${iata}`
+          );
         });
         return true;
       },
 
       buyHubSlots(iata, count) {
+        const snap = get();
+        if (!isFeatureUnlocked('hub_management', snap.playerLevel, snap.isSandboxMode)) return false;
         const airport = AIRPORTS_BY_IATA[iata];
-        const hub = get().hubs.find(h => h.iata === iata);
+        const hub = snap.hubs.find(h => h.iata === iata);
         if (!airport || !hub) return false;
         const costPerSlot = airport.size === 'mega' ? 450_000 : 200_000;
         const totalCost = costPerSlot * count;
-        if (get().cash < totalCost) return false;
+        if (snap.cash < totalCost) return false;
 
         set((state) => {
           const target = state.hubs.find(h => h.iata === iata);
@@ -929,6 +996,107 @@ export const useGameStore = create<GameStore>()(
           target.monthlyHubCost += count * 8_000;
         });
         return true;
+      },
+
+      signCodeshare(competitorId) {
+        const snap = get();
+        if (!isFeatureUnlocked('codeshare', snap.playerLevel, snap.isSandboxMode)) return false;
+        if (snap.codesharePartners.includes(competitorId)) return false;
+        const comp = snap.competitors.find(c => c.id === competitorId && c.isActive);
+        if (!comp) return false;
+
+        set((state) => {
+          state.codesharePartners.push(competitorId);
+          state.notifications.unshift({
+            id: generateId(),
+            timestamp: state.gameDate,
+            type: 'success',
+            title: `Codeshare Signed: ${comp.name}`,
+            message: `Connecting passenger demand boosted across your network.`,
+            read: false,
+            category: 'competitor',
+          });
+          grantUniqueObjectiveXp(
+            state,
+            `codeshare:${competitorId}`,
+            XP_REWARDS.codeshareSigned,
+            `Codeshare with ${comp.name}`
+          );
+        });
+        return true;
+      },
+
+      cancelCodeshare(competitorId) {
+        set((state) => {
+          state.codesharePartners = state.codesharePartners.filter(id => id !== competitorId);
+        });
+      },
+
+      joinAlliance(allianceName) {
+        const snap = get();
+        if (!isFeatureUnlocked('alliance', snap.playerLevel, snap.isSandboxMode)) return false;
+        set((state) => {
+          state.allianceName = allianceName;
+          state.notifications.unshift({
+            id: generateId(),
+            timestamp: state.gameDate,
+            type: 'success',
+            title: `Joined ${allianceName}`,
+            message: `International route demand and alliance feeder traffic increased by +5%.`,
+            read: false,
+            category: 'competitor',
+          });
+          grantUniqueObjectiveXp(state, 'alliance:joined', XP_REWARDS.allianceJoined, `Joined ${allianceName}`);
+        });
+        return true;
+      },
+
+      leaveAlliance() {
+        set((state) => {
+          state.allianceName = null;
+        });
+      },
+
+      foundSubsidiary(name, focus) {
+        const snap = get();
+        if (!isFeatureUnlocked('subsidiaries', snap.playerLevel, snap.isSandboxMode)) return false;
+        const cleanName = name.trim();
+        if (cleanName.length < 3) return false;
+        const setupCost = 25_000_000;
+        if (snap.cash < setupCost) return false;
+
+        const monthlyContribution = focus === 'cargo' ? 2_400_000 : focus === 'low_cost' ? 1_900_000 : 1_400_000;
+        set((state) => {
+          state.cash -= setupCost;
+          const subId = generateId();
+          state.subsidiaries.push({
+            id: subId,
+            name: cleanName,
+            focus,
+            foundedDate: state.gameDate,
+            monthlyContribution,
+          });
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'hub_expansion',
+            amount: -setupCost,
+            description: `Founded subsidiary: ${cleanName} (${focus})`,
+          });
+          grantUniqueObjectiveXp(
+            state,
+            `sub:${state.subsidiaries.length}`,
+            XP_REWARDS.subsidiaryFounded,
+            `Founded subsidiary ${cleanName}`
+          );
+        });
+        return true;
+      },
+
+      dismissLevelUp(id) {
+        set((state) => {
+          state.pendingLevelUps = state.pendingLevelUps.filter(ev => ev.id !== id);
+        });
       },
 
       takeLoan(amount, interestRate, termMonths) {
@@ -1078,6 +1246,14 @@ export const useGameStore = create<GameStore>()(
         gameStage: state.gameStage,
         currentLevel: state.currentLevel,
         completedLevels: state.completedLevels,
+        playerLevel: state.playerLevel,
+        playerXp: state.playerXp,
+        totalXpEarned: state.totalXpEarned,
+        xpProgress: state.xpProgress,
+        isSandboxMode: state.isSandboxMode,
+        codesharePartners: state.codesharePartners,
+        allianceName: state.allianceName,
+        subsidiaries: state.subsidiaries,
         cash: state.cash,
         loans: state.loans,
         transactions: state.transactions.slice(0, 120),

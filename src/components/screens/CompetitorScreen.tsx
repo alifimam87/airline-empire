@@ -1,21 +1,40 @@
 'use client';
 // src/components/screens/CompetitorScreen.tsx
 import { useState } from 'react';
-import { Users, TrendingUp, TrendingDown, X, Plane } from 'lucide-react';
+import { Users, TrendingUp, TrendingDown, X, Plane, Lock, Handshake, Globe2 } from 'lucide-react';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
 import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
 import { Badge } from '../ui/Badge';
+import { Button } from '../ui/Button';
 import { useGameStore } from '../../store/gameStore';
 import { useFinancials } from '../../hooks/useFinancials';
+import { isFeatureUnlocked } from '../../engine/LevelSystem';
 import { AIRCRAFT_MODELS_BY_ID } from '../../data/aircraft';
 import { formatCurrency, cn, getCountryFlag } from '../../lib/utils';
 import { useTranslation } from '../../lib/i18n';
 
+const ALLIANCE_OPTIONS = ['SkyHorizon Alliance', 'StarBridge Global', 'Oceanic One'];
+
 export function CompetitorScreen() {
-  const { t } = useTranslation();
-  const { competitors, airline, routes } = useGameStore();
+  const { t, language } = useTranslation();
+  const {
+    competitors,
+    airline,
+    routes,
+    playerLevel,
+    isSandboxMode,
+    codesharePartners,
+    allianceName,
+    signCodeshare,
+    cancelCodeshare,
+    joinAlliance,
+    leaveAlliance,
+  } = useGameStore();
   const { totalRevenue: playerRevenue } = useFinancials();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const codeshareUnlocked = isFeatureUnlocked('codeshare', playerLevel, isSandboxMode);
+  const allianceUnlocked = isFeatureUnlocked('alliance', playerLevel, isSandboxMode);
+  const isId = language === 'id';
 
   const marketShareData = [
     { name: airline?.name ?? 'Your Airline', value: Math.max(0, playerRevenue), color: airline?.logoColor ?? '#3b82f6' },
@@ -85,6 +104,65 @@ export function CompetitorScreen() {
               </CardBody></Card>
             ))}
           </div>
+        </div>
+
+        {/* Airline Alliance & Codeshare System */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <Card>
+            <CardHeader>
+              <CardTitle icon={<Handshake className="w-4 h-4 text-cyan-400" />}>
+                {isId ? 'Kemitraan Codeshare' : 'Codeshare Partnerships'}
+              </CardTitle>
+              <span className="text-xs font-mono text-slate-400">
+                {codeshareUnlocked ? `${codesharePartners.length} active` : '🔒 Lv.25'}
+              </span>
+            </CardHeader>
+            <CardBody className="text-xs text-slate-400">
+              {codeshareUnlocked
+                ? (isId
+                  ? 'Pilih maskapai di bawah untuk menandatangani perjanjian codeshare (+8% permintaan penumpang per mitra, maks +20%).'
+                  : 'Select an active rival airline below to sign a codeshare agreement (+8% route demand boost per partner, up to +20%).')
+                : (isId
+                  ? 'Terkunci — Capai Player Level 25 untuk membuka kemitraan codeshare dengan maskapai lain.'
+                  : 'Locked — Reach Player Level 25 to unlock codeshare agreements with rival airlines.')}
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle icon={<Globe2 className="w-4 h-4 text-purple-400" />}>
+                {isId ? 'Aliansi Maskapai Global' : 'Global Airline Alliance'}
+              </CardTitle>
+              <span className="text-xs font-mono text-slate-400">
+                {allianceUnlocked ? (allianceName || (isId ? 'Belum bergabung' : 'Independent')) : '🔒 Lv.30'}
+              </span>
+            </CardHeader>
+            <CardBody className="space-y-2.5">
+              {!allianceUnlocked ? (
+                <p className="text-xs text-slate-400 flex items-center gap-1.5">
+                  <Lock size={13} className="text-amber-400 shrink-0" />
+                  {isId ? 'Terkunci — Capai Player Level 30 untuk bergabung ke aliansi global.' : 'Locked — Reach Player Level 30 to join a global airline alliance.'}
+                </p>
+              ) : allianceName ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs text-emerald-300 font-semibold">
+                    {allianceName} (+5% international demand)
+                  </span>
+                  <Button size="xs" variant="outline" onClick={leaveAlliance}>
+                    {isId ? 'Keluar Aliansi' : 'Leave Alliance'}
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {ALLIANCE_OPTIONS.map(al => (
+                    <Button key={al} size="xs" variant="outline" onClick={() => joinAlliance(al)}>
+                      {al}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </CardBody>
+          </Card>
         </div>
 
         {/* Competitor cards */}
@@ -178,6 +256,26 @@ export function CompetitorScreen() {
                 <p className="text-slate-500">Pricing Strategy</p>
                 <p className="text-sm font-mono font-bold text-sky-400 mt-0.5">{Math.round(selectedComp.priceModifier * 100)}% of market</p>
               </div>
+            </div>
+
+            <div className="bg-[#111827] border border-[#1e293b] rounded-lg p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                  <Handshake size={13} className="text-cyan-400" /> Codeshare
+                </span>
+                {!codeshareUnlocked && <span className="text-[11px] text-amber-400">🔒 Lv.25</span>}
+              </div>
+              {codeshareUnlocked && selectedComp.isActive && (
+                codesharePartners.includes(selectedComp.id) ? (
+                  <Button size="xs" variant="danger" className="w-full" onClick={() => cancelCodeshare(selectedComp.id)}>
+                    {isId ? 'Putuskan Codeshare' : 'End Codeshare'}
+                  </Button>
+                ) : (
+                  <Button size="xs" variant="primary" className="w-full" onClick={() => signCodeshare(selectedComp.id)}>
+                    {isId ? 'Tanda Tangani Codeshare' : 'Sign Codeshare Agreement'}
+                  </Button>
+                )
+              )}
             </div>
 
             <div>

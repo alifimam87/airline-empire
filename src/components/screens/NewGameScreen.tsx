@@ -30,7 +30,7 @@ export function NewGameScreen() {
   const [hubSearch, setHubSearch] = useState('');
   const [selectedHub, setSelectedHub] = useState('');
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyConfig>(DIFFICULTIES[1]);
-  const [startingAircraftId, setStartingAircraftId] = useState<string>('a320neo');
+  const [startingAircraftId, setStartingAircraftId] = useState<string>('e190');
 
   const saveSlots = typeof window !== 'undefined' ? listSaveSlots() : [];
   const steps = [t('stepIdentity'), t('stepHub'), t('stepDifficulty'), t('stepReview')];
@@ -38,7 +38,11 @@ export function NewGameScreen() {
   const filteredAirports = searchAirports(hubSearch, 80);
 
   const selectedAirport = AIRPORTS.find(a => a.iata === selectedHub);
-  const starterModels = AIRCRAFT_MODELS.filter(m => m.category === 'regional' || m.category === 'narrow-body');
+  const starterModels = AIRCRAFT_MODELS.filter(m =>
+    selectedDifficulty.id === 'sandbox'
+      ? m.category === 'regional' || m.category === 'narrow-body'
+      : m.category === 'regional'
+  );
 
   const canNext = () => {
     if (step === 0) return airlineName.trim().length >= 3 && iataCode.trim().length >= 2;

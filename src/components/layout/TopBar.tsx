@@ -50,7 +50,7 @@ export default function TopBar({
 
   const airline = useGameStore((s) => s.airline);
   const gameStage = useGameStore((s) => s.gameStage);
-  const currentLevel = useGameStore((s) => s.currentLevel ?? 1);
+  const playerLevel = useGameStore((s) => s.playerLevel ?? 1);
   const cash = useGameStore((s) => s.cash);
   const fuelPrice = useGameStore((s) => s.fuelPrice);
   const economyIndex = useGameStore((s) => s.economyIndex);
@@ -73,9 +73,13 @@ export default function TopBar({
 
   useEffect(() => {
     if (isPaused) return;
+    let last = performance.now();
     const id = setInterval(() => {
-      setElapsedSec((prev) => (prev + 0.5 >= secondsPerDay ? 0 : prev + 0.5));
-    }, 500);
+      const now = performance.now();
+      const dt = (now - last) / 1000;
+      last = now;
+      setElapsedSec((prev) => (prev + dt >= secondsPerDay ? 0 : prev + dt));
+    }, 100);
     return () => clearInterval(id);
   }, [isPaused, secondsPerDay]);
 
@@ -95,7 +99,7 @@ export default function TopBar({
       <div className="hidden lg:flex items-center gap-3 flex-shrink-0">
         <div>
           <h2 className="text-[#e2e8f0] font-semibold text-sm leading-tight">{airline?.name}</h2>
-          <p className="text-[#64748b] text-xs">{stageLabel} · Lv.{Math.min(30, currentLevel)}</p>
+          <p className="text-[#64748b] text-xs">{stageLabel} · Lv.{playerLevel}/50</p>
         </div>
         <div className="h-5 w-px bg-[#1e293b]" />
         <div className="flex items-center gap-1.5 text-xs bg-[#111827] border border-[#1e293b] px-2.5 py-1 rounded-lg">
@@ -129,7 +133,7 @@ export default function TopBar({
             </div>
             <div className="w-full h-0.5 bg-[#1e293b] rounded-full overflow-hidden mt-0.5">
               <div
-                className="h-full bg-[#10b981] transition-all duration-300"
+                className="h-full bg-[#10b981] transition-[width] duration-100 ease-linear"
                 style={{ width: `${dayPct}%` }}
               />
             </div>

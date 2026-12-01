@@ -4,6 +4,7 @@ import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import NotificationPanel from './NotificationPanel';
 import SaveLoadModal from './SaveLoadModal';
+import LevelUpToast from './LevelUpToast';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { useTranslation } from '../../lib/i18n';
@@ -93,6 +94,8 @@ export default function GameLayout() {
         isOpen={modals.saveLoad}
         onClose={() => closeModal('saveLoad')}
       />
+
+      <LevelUpToast />
     </div>
   );
 }

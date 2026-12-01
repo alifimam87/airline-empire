@@ -8,12 +8,14 @@ import type {
   GameState,
 } from '../types';
 import { DIFFICULTIES, GAME_CONFIG, LEVEL_DEFINITIONS, STAGE_REQUIREMENTS, getLevelMetricValue } from '../data/gameConfig';
+import { XP_REWARDS } from '../data/levelConfig';
 import { AIRPORTS, AIRPORTS_BY_IATA } from '../data/airports';
 import { addDays, generateId, getMonthYear } from '../lib/utils';
 import { routeSimulator } from './RouteSimulator';
 import { aircraftManager } from './AircraftManager';
 import { financialEngine } from './FinancialEngine';
 import { competitorAI } from './CompetitorAI';
+import { grantUniqueObjectiveXp, grantXpToState } from './LevelSystem';
 
 const STAGE_ORDER: GameStage[] = ['startup', 'regional', 'national', 'international', 'global'];
 
@@ -81,6 +83,12 @@ export class SimulationEngine {
     const fleetMap = new Map(state.fleet.map(a => [a.id, a]));
     let dailyDelayed = 0;
     let dailyFlights = 0;
+    let dailyRouteProfit = 0;
+    let totalLf = 0;
+    let activeRouteSamples = 0;
+
+    const codeshareBoost = 1 + Math.min(0.20, (state.codesharePartners?.length ?? 0) * 0.08);
+    const allianceBoost = state.allianceName ? 1.05 : 1.0;
 
     for (const route of state.routes) {
       if (route.status !== 'active') continue;
@@ -96,6 +104,11 @@ export class SimulationEngine {
       const origin = AIRPORTS_BY_IATA[route.originIata];
       const dest = AIRPORTS_BY_IATA[route.destIata];
 
+      const effectiveDemandMultiplier =
+        diff.demandMultiplier *
+        codeshareBoost *
+        (route.type === 'international' ? allianceBoost : 1);
+
       const res = routeSimulator.simulateRouteDay(
         route,
         assignedAircraft,
@@ -108,7 +121,7 @@ export class SimulationEngine {
         state.fuelPrice,
         state.economyIndex,
         nextDate,
-        diff.demandMultiplier,
+        effectiveDemandMultiplier,
         diff.fuelCostMultiplier
       );
 
@@ -162,6 +175,9 @@ export class SimulationEngine {
 
         dailyFlights += res.flightsFlown;
         dailyDelayed += res.delayedFlights + res.cancelledFlights;
+        dailyRouteProfit += res.profit;
+        totalLf += res.loadFactor;
+        activeRouteSamples += 1;
 
         // Per-aircraft wear & economics across all aircraft assigned to this route
         for (const acRes of res.perAircraft) {
@@ -269,12 +285,25 @@ export class SimulationEngine {
       state.airline.loyaltyScore = Math.round(state.airline.loyaltyScore * 0.98 + state.airline.reputation * 0.02);
     }
 
-    // 5. Occasional random world event (~1.5% daily chance)
+    // 5. Daily XP Earning (flight operations, profitable ops, high passenger satisfaction)
+    if (dailyFlights > 0) {
+      let dailyXp = Math.min(XP_REWARDS.dailyFlightXpCap, dailyFlights * XP_REWARDS.flightCompleted);
+      if (dailyRouteProfit > 0) {
+        dailyXp += XP_REWARDS.dailyProfitableOps;
+      }
+      const avgDailyLf = activeRouteSamples > 0 ? totalLf / activeRouteSamples : 0;
+      if ((state.airline?.reputation ?? 0) >= 72 && avgDailyLf >= 0.75) {
+        dailyXp += XP_REWARDS.highSatisfactionDay;
+      }
+      grantXpToState(state, dailyXp, 'Flight operations');
+    }
+
+    // 6. Occasional random world event (~1.5% daily chance)
     if (Math.random() < 0.015) {
       this.triggerRandomWorldEvent(state, nextDate);
     }
 
-    // 6. Check stage & achievements
+    // 7. Check stage, achievements & objectives
     this.evaluateStageAndAchievements(state, nextDate);
   }
 
@@ -312,9 +341,14 @@ export class SimulationEngine {
     }
     const payrollCost = state.airline?.staff.monthlyPayroll ?? 0;
 
-    // 3. Hub & marketing costs
+    // 3. Hub & marketing costs + Subsidiary monthly profit
     const hubCosts = state.hubs.reduce((s, h) => s + h.monthlyHubCost, 0);
     const marketingCost = state.airline?.marketingBudgetMonthly ?? 0;
+    const subsidiaryIncome = (state.subsidiaries ?? []).reduce((s, sub) => s + sub.monthlyContribution, 0);
+    if (subsidiaryIncome > 0) {
+      state.cash += subsidiaryIncome;
+      acc.ancillaryRevenue += subsidiaryIncome;
+    }
 
     // 4. Baseline fleet maintenance reserve
     const baseMaint = state.fleet.reduce(
@@ -425,7 +459,10 @@ export class SimulationEngine {
       this.pushNotification(state, n);
     }
 
-    // 7. Monthly summary notification
+    // 7. Monthly summary notification & profitable month XP
+    if (netProfit > 0) {
+      grantXpToState(state, XP_REWARDS.monthlyProfitableClose, 'Profitable monthly close');
+    }
     this.pushNotification(state, {
       type: netProfit >= 0 ? 'success' : 'warning',
       title: `${report.monthLabel} Financial Close`,
@@ -554,6 +591,7 @@ export class SimulationEngine {
           message: ach.description,
           category: 'achievement',
         });
+        grantUniqueObjectiveXp(state, `ach:${ach.id}`, XP_REWARDS.careerObjectiveBonus, `Achievement: ${ach.title}`);
       }
     };
 
@@ -605,20 +643,25 @@ export class SimulationEngine {
       if (!state.completedLevels.includes(def.level)) {
         state.completedLevels.push(def.level);
         state.cash += def.rewardCash;
-        state.airline.reputation = Math.min(100, state.airline.reputation + def.rewardReputation);
         state.transactions.unshift({
           id: generateId(),
           date: state.gameDate,
           type: 'subsidy',
           amount: def.rewardCash,
-          description: `Level ${def.level} Completed (${def.title}) — Bonus Reward`,
+          description: `Objective Tier ${def.level} Completed (${def.title}) — Bonus Reward`,
         });
         this.pushNotification(state, {
           type: 'success',
-          title: `Level ${def.level} Complete: ${def.title}!`,
-          message: `Reward: +$${(def.rewardCash / 1_000_000).toFixed(2)}M cash & +${def.rewardReputation} reputation.`,
+          title: `Objective Complete: ${def.title}!`,
+          message: `Reward: +$${(def.rewardCash / 1_000_000).toFixed(2)}M cash & +${XP_REWARDS.careerObjectiveBonus} XP.`,
           category: 'stage',
         });
+        grantUniqueObjectiveXp(
+          state,
+          `obj:${def.level}`,
+          XP_REWARDS.careerObjectiveBonus,
+          `Objective: ${def.title}`
+        );
       }
 
       state.currentLevel = def.level + 1;

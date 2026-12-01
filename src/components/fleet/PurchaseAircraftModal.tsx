@@ -1,9 +1,10 @@
 'use client';
 // src/components/fleet/PurchaseAircraftModal.tsx
 import { useState, useMemo } from 'react';
-import { Plane, AlertTriangle, Check, Minus, Plus } from 'lucide-react';
+import { Plane, AlertTriangle, Check, Minus, Plus, Lock } from 'lucide-react';
 import { AIRCRAFT_MODELS } from '../../data/aircraft';
 import { useGameStore } from '../../store/gameStore';
+import { getRequiredLevelForAircraftCategory, isAircraftCategoryUnlocked } from '../../engine/LevelSystem';
 import { formatCurrency, cn } from '../../lib/utils';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -14,7 +15,7 @@ interface PurchaseAircraftModalProps {
 }
 
 export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModalProps) {
-  const { cash, purchaseAircraft } = useGameStore();
+  const { cash, purchaseAircraft, playerLevel, isSandboxMode } = useGameStore();
   const [category, setCategory] = useState<'all' | AircraftCategory>('all');
   const [sortBy, setSortBy] = useState<'price' | 'range' | 'seats' | 'fuel'>('price');
   const [selectedId, setSelectedId] = useState<string>(AIRCRAFT_MODELS[0].id);
@@ -44,12 +45,16 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
   const canAfford = cash >= totalUpfront && quantity >= 1;
   const cashAfter = cash - totalUpfront;
 
+  const selectedUnlocked = isAircraftCategoryUnlocked(selected.category, playerLevel, isSandboxMode);
+  const selectedRequiredLv = getRequiredLevelForAircraftCategory(selected.category);
+  const canConfirm = canAfford && selectedUnlocked;
+
   const updateQty = (val: number) => {
     setQuantity(Math.max(1, Math.min(50, Math.floor(val || 1))));
   };
 
   const handleConfirm = () => {
-    if (!canAfford) return;
+    if (!canConfirm) return;
     const ok = purchaseAircraft(selected.id, ownership, isUsed, quantity);
     if (ok) onClose();
   };
@@ -63,11 +68,19 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
       footer={
         <>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!canAfford} onClick={handleConfirm}>
-            <Check size={14} />
-            {ownership === 'owned'
-              ? `Purchase ${quantity}× (${formatCurrency(totalUpfront, 'USD', true)})`
-              : `Lease ${quantity}× (${formatCurrency(totalUpfront, 'USD', true)}/mo)`}
+          <Button variant="primary" disabled={!canConfirm} onClick={handleConfirm}>
+            {!selectedUnlocked ? (
+              <>
+                <Lock size={14} /> Unlocks at Level {selectedRequiredLv}
+              </>
+            ) : (
+              <>
+                <Check size={14} />
+                {ownership === 'owned'
+                  ? `Purchase ${quantity}× (${formatCurrency(totalUpfront, 'USD', true)})`
+                  : `Lease ${quantity}× (${formatCurrency(totalUpfront, 'USD', true)}/mo)`}
+              </>
+            )}
           </Button>
         </>
       }
@@ -77,18 +90,28 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
         <div className="lg:col-span-7 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap gap-1">
-              {(['all', 'regional', 'narrow-body', 'wide-body', 'long-haul', 'cargo'] as const).map(cat => (
-                <button
-                  key={cat}
-                  onClick={() => setCategory(cat)}
-                  className={cn(
-                    'px-2.5 py-1 rounded-lg text-xs capitalize border transition-all',
-                    category === cat ? 'bg-blue-600 border-blue-500 text-white' : 'bg-[#0a0f1e] border-[#1e293b] text-slate-400 hover:text-white'
-                  )}
-                >
-                  {cat}
-                </button>
-              ))}
+              {(['all', 'regional', 'narrow-body', 'wide-body', 'long-haul', 'cargo'] as const).map(cat => {
+                const catLocked = cat !== 'all' && !isAircraftCategoryUnlocked(cat, playerLevel, isSandboxMode);
+                const reqLv = cat !== 'all' ? getRequiredLevelForAircraftCategory(cat) : 1;
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => setCategory(cat)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-xs capitalize border transition-all flex items-center gap-1',
+                      category === cat
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : catLocked
+                          ? 'bg-[#0a0f1e] border-[#1e293b] text-slate-500'
+                          : 'bg-[#0a0f1e] border-[#1e293b] text-slate-400 hover:text-white'
+                    )}
+                  >
+                    {catLocked && <Lock size={10} className="text-amber-400" />}
+                    <span>{cat}</span>
+                    {catLocked && <span className="text-[10px] text-amber-400">Lv.{reqLv}</span>}
+                  </button>
+                );
+              })}
             </div>
             <select
               value={sortBy}
@@ -282,6 +305,15 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
               </span>
             </div>
           </div>
+
+          {!selectedUnlocked && (
+            <div className="flex items-center gap-2 text-xs text-amber-300 bg-amber-950/30 border border-amber-700/40 rounded-lg p-2.5">
+              <Lock size={14} className="shrink-0 text-amber-400" />
+              <span>
+                {selected.category.toUpperCase()} aircraft unlock at <b>Level {selectedRequiredLv}</b> (Current: Level {playerLevel}).
+              </span>
+            </div>
+          )}
 
           {!canAfford && (
             <div className="flex items-center gap-2 text-xs text-red-400 bg-red-950/30 border border-red-800/40 rounded-lg p-2.5">

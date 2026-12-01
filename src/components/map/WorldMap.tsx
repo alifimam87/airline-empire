@@ -224,11 +224,9 @@ export default function WorldMap({
     const activePlanes: {
       points: [number, number][];
       marker: L.Marker;
+      rotEl: HTMLElement | null;
       phase: number;
       durationSec: number;
-      originIata: string;
-      destIata: string;
-      label: string;
     }[] = [];
 
     routes.forEach((route, idx) => {
@@ -243,7 +241,8 @@ export default function WorldMap({
             ? '#2563eb'
             : '#d97706';
       const weight = route.loadFactor >= 0.75 ? 3 : 2.2;
-      const points = greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], 48);
+      const arcSegments = 96;
+      const points = greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], arcSegments);
 
       const line = L.polyline(points, {
         color,
@@ -300,15 +299,14 @@ export default function WorldMap({
             offset: [0, -10],
           });
           planeLayer.addLayer(planeMarker);
+          const rotEl = (planeMarker.getElement()?.querySelector('.plane-rotator') as HTMLElement | null) ?? null;
 
           activePlanes.push({
             points,
             marker: planeMarker,
+            rotEl,
             phase: ((idx * 0.29) + (pIdx * (2 / planeCount))) % 2,
             durationSec: legDurationSec,
-            originIata: route.originIata,
-            destIata: route.destIata,
-            label,
           });
         }
       }
@@ -320,13 +318,15 @@ export default function WorldMap({
     const startTime = performance.now();
     const animate = (now: number) => {
       const elapsedSec = (now - startTime) / 1000;
-      const totalPts = 48;
 
       for (const p of activePlanes) {
+        const totalPts = p.points.length - 1;
         // 0..1 = Outbound (Origin -> Dest), 1..2 = Return/Pulang (Dest -> Origin)
         const cycle = (elapsedSec / p.durationSec + p.phase) % 2;
         const isReturn = cycle >= 1;
-        const t = isReturn ? 2 - cycle : cycle;
+        const linearT = isReturn ? 2 - cycle : cycle;
+        // Subtle ease-in-out at takeoff/landing so planes glide smoothly instead of snapping
+        const t = 0.5 - 0.5 * Math.cos(linearT * Math.PI);
 
         const exactIdx = t * totalPts;
         const i0 = Math.min(totalPts - 1, Math.floor(exactIdx));
@@ -346,10 +346,11 @@ export default function WorldMap({
         const dy = toPt[0] - fromPt[0];
         const angleDeg = (Math.atan2(dx, dy) * 180) / Math.PI;
 
-        const el = p.marker.getElement();
-        const rot = el?.querySelector('.plane-rotator') as HTMLElement | null;
-        if (rot) {
-          rot.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+        if (!p.rotEl) {
+          p.rotEl = (p.marker.getElement()?.querySelector('.plane-rotator') as HTMLElement | null) ?? null;
+        }
+        if (p.rotEl) {
+          p.rotEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
         }
       }
       frameId = requestAnimationFrame(animate);

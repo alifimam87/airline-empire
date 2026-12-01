@@ -382,7 +382,7 @@ export interface AirlineSetup {
   slogan?: string;
   logoColor?: string;
   hubIata: IATA;
-  difficulty: 'easy' | 'normal' | 'hard';
+  difficulty: 'easy' | 'normal' | 'hard' | 'sandbox';
   startingCapital: number;
   startingAircraftModelId?: string | null;
 }

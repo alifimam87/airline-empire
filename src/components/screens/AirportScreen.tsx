@@ -1,7 +1,7 @@
 'use client';
 // src/components/screens/AirportScreen.tsx
 import { useState, useMemo } from 'react';
-import { Building2, MapPin, DollarSign, Plus, ArrowUpCircle, Plane, Users, Layers } from 'lucide-react';
+import { Building2, MapPin, DollarSign, Plus, ArrowUpCircle, Plane, Users, Layers, Lock } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -10,6 +10,7 @@ import { GAME_CONFIG } from '../../data/gameConfig';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { useRoutes } from '../../hooks/useRoutes';
+import { isFeatureUnlocked } from '../../engine/LevelSystem';
 import { formatCurrency, cn, getCountryFlag } from '../../lib/utils';
 import { useTranslation } from '../../lib/i18n';
 
@@ -32,11 +33,14 @@ export function AirportScreen() {
     hubs,
     cash,
     gameStage,
+    playerLevel,
+    isSandboxMode,
     openSecondaryHub,
     closeSecondaryHub,
     upgradeGroundHandling,
     buyHubSlots,
   } = useGameStore();
+  const hubMgmtUnlocked = isFeatureUnlocked('hub_management', playerLevel, isSandboxMode);
   const { startOpenRouteFrom } = useUIStore();
   const { routes: enrichedRoutes } = useRoutes();
   const [search, setSearch] = useState('');
@@ -163,19 +167,21 @@ export function AirportScreen() {
                   <Button
                     size="xs"
                     variant="outline"
-                    disabled={cash < slotPackCost}
+                    disabled={!hubMgmtUnlocked || cash < slotPackCost}
+                    title={!hubMgmtUnlocked ? 'Hub Management unlocks at Level 15' : ''}
                     onClick={() => buyHubSlots(hub.iata, 5)}
                   >
-                    <Layers size={12} /> +5 Slots ({formatCurrency(slotPackCost, 'USD', true)})
+                    {!hubMgmtUnlocked ? <Lock size={12} /> : <Layers size={12} />} +5 Slots ({hubMgmtUnlocked ? formatCurrency(slotPackCost, 'USD', true) : 'Lv.15'})
                   </Button>
                   {hub.groundHandlingLevel < 3 && (
                     <Button
                       size="xs"
                       variant="cyan"
-                      disabled={cash < upgradeCost}
+                      disabled={!hubMgmtUnlocked || cash < upgradeCost}
+                      title={!hubMgmtUnlocked ? 'Hub Management unlocks at Level 15' : ''}
                       onClick={() => upgradeGroundHandling(hub.iata)}
                     >
-                      <ArrowUpCircle size={12} /> Upgrade Handling ({formatCurrency(upgradeCost, 'USD', true)})
+                      {!hubMgmtUnlocked ? <Lock size={12} /> : <ArrowUpCircle size={12} />} Upgrade Handling ({hubMgmtUnlocked ? formatCurrency(upgradeCost, 'USD', true) : 'Lv.15'})
                     </Button>
                   )}
                 </div>
@@ -286,11 +292,11 @@ export function AirportScreen() {
                     <Button
                       size="xs"
                       variant="primary"
-                      disabled={!canOpenHub}
-                      title={hubs.length >= maxHubs ? `Reach next stage to unlock more than ${maxHubs} hub(s)` : ''}
+                      disabled={!hubMgmtUnlocked || !canOpenHub}
+                      title={!hubMgmtUnlocked ? 'Hub Management unlocks at Level 15' : hubs.length >= maxHubs ? `Reach next stage to unlock more than ${maxHubs} hub(s)` : ''}
                       onClick={() => openSecondaryHub(airport.iata)}
                     >
-                      <Plus size={12} /> Hub ({formatCurrency(hubSetupCost, 'USD', true)})
+                      {!hubMgmtUnlocked ? <Lock size={12} /> : <Plus size={12} />} Hub ({hubMgmtUnlocked ? formatCurrency(hubSetupCost, 'USD', true) : 'Lv.15'})
                     </Button>
                   )}
                 </div>

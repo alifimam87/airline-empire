@@ -21,7 +21,55 @@ import type {
 } from './index';
 
 export type GameSpeed = 1 | 2 | 4 | 8;
-export type DifficultyLevel = 'easy' | 'normal' | 'hard';
+export type DifficultyLevel = 'easy' | 'normal' | 'hard' | 'sandbox';
+
+export type ProgressionFeatureKey =
+  | 'medium_aircraft'
+  | 'international_ops'
+  | 'hub_management'
+  | 'widebody_aircraft'
+  | 'codeshare'
+  | 'alliance'
+  | 'intercontinental_ops'
+  | 'cargo_ops'
+  | 'subsidiaries'
+  | 'aviation_empire';
+
+export interface ProgressionMilestone {
+  level: number;
+  feature: ProgressionFeatureKey;
+  title: string;
+  titleId: string;
+  description: string;
+  descriptionId: string;
+}
+
+export interface XpProgressTracker {
+  peakFleetCount: number;
+  peakSeatCapacity: number;
+  rewardedRoutePairs: string[];
+  rewardedDestinations: string[];
+  rewardedCountries: string[];
+  rewardedObjectives: string[];
+}
+
+export interface LevelUpEvent {
+  id: string;
+  previousLevel: number;
+  newLevel: number;
+  xpGained: number;
+  reason: string;
+  unlockedMilestones: ProgressionMilestone[];
+  timestamp: string;
+}
+
+export interface AirlineSubsidiary {
+  id: string;
+  name: string;
+  focus: 'regional' | 'low_cost' | 'cargo';
+  foundedDate: string;
+  monthlyContribution: number;
+}
 
 export interface MonthlyAccumulator {
   monthKey: string;
@@ -57,6 +105,15 @@ export interface GameState {
   gameStage: GameStage;
   currentLevel: number;
   completedLevels: number[];
+  playerLevel: number;
+  playerXp: number;
+  totalXpEarned: number;
+  xpProgress: XpProgressTracker;
+  pendingLevelUps: LevelUpEvent[];
+  isSandboxMode: boolean;
+  codesharePartners: string[];
+  allianceName: string | null;
+  subsidiaries: AirlineSubsidiary[];
   cash: number;
   loans: Loan[];
   transactions: Transaction[];

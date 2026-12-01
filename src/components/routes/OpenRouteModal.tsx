@@ -1,12 +1,13 @@
 'use client';
 // src/components/routes/OpenRouteModal.tsx
 import { useState, useMemo, useEffect } from 'react';
-import { Plane, AlertTriangle, CheckCircle, Check } from 'lucide-react';
+import { Plane, AlertTriangle, CheckCircle, Check, Lock } from 'lucide-react';
 import { AIRPORTS, AIRPORTS_BY_IATA, searchAirports } from '../../data/airports';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { marketSimulator } from '../../engine/MarketSimulator';
 import { routeSimulator } from '../../engine/RouteSimulator';
+import { getRouteLockReason } from '../../engine/LevelSystem';
 import { calculateDistance, formatCurrency, formatDuration, formatTicketPrice, USD_TO_IDR, cn } from '../../lib/utils';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -18,7 +19,7 @@ interface OpenRouteModalProps {
 }
 
 export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: OpenRouteModalProps) {
-  const { airline, fleet, routes, hubs, competitors, fuelPrice, economyIndex, gameDate, openRoute } = useGameStore();
+  const { airline, fleet, routes, hubs, competitors, fuelPrice, economyIndex, gameDate, playerLevel, isSandboxMode, openRoute } = useGameStore();
   const { ticketCurrency, setTicketCurrency } = useUIStore();
 
   const [step, setStep] = useState(0);
@@ -92,9 +93,11 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
   );
 
   const hasOutOfRange = selectedAircraftList.some(ac => distanceKm > 0 && ac.range < distanceKm);
+  const allCargo = selectedAircraftList.length > 0 && selectedAircraftList.every(a => a.category === 'cargo');
+  const routeLock = getRouteLockReason(originAirport, destAirport, distanceKm, allCargo, playerLevel, isSandboxMode);
 
   const handleConfirm = () => {
-    if (!originIata || !destIata || selectedAircraftIds.length === 0 || isDuplicateRoute || hasOutOfRange) return;
+    if (!originIata || !destIata || selectedAircraftIds.length === 0 || isDuplicateRoute || hasOutOfRange || routeLock.locked) return;
     if (projection?.viabilityError) return;
     const ok = openRoute(originIata, destIata, {
       aircraftIds: selectedAircraftIds,
@@ -122,7 +125,7 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
               onClick={() => setStep(s => s + 1)}
               disabled={
                 (step === 0 && !originIata) ||
-                (step === 1 && (!destIata || selectedAircraftIds.length === 0 || isDuplicateRoute || hasOutOfRange))
+                (step === 1 && (!destIata || selectedAircraftIds.length === 0 || isDuplicateRoute || hasOutOfRange || routeLock.locked))
               }
             >
               Continue →
@@ -130,7 +133,7 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
           ) : (
             <Button
               variant="success"
-              disabled={!originIata || !destIata || selectedAircraftIds.length === 0 || !!projection?.viabilityError || isDuplicateRoute}
+              disabled={!originIata || !destIata || selectedAircraftIds.length === 0 || !!projection?.viabilityError || isDuplicateRoute || routeLock.locked}
               onClick={handleConfirm}
             >
               <Plane size={14} /> Launch Route ({selectedAircraftIds.length} aircraft)
@@ -221,6 +224,19 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
           {isDuplicateRoute && (
             <div className="text-xs text-red-400 bg-red-950/30 border border-red-800/40 rounded-lg p-2.5 flex items-center gap-2">
               <AlertTriangle size={14} /> You already operate a route between {originIata} and {destIata}.
+            </div>
+          )}
+
+          {routeLock.locked && (
+            <div className="text-xs text-amber-300 bg-amber-950/30 border border-amber-700/40 rounded-lg p-2.5 flex items-center gap-2">
+              <Lock size={14} className="shrink-0 text-amber-400" />
+              <span>
+                {routeLock.feature === 'cargo_ops'
+                  ? `Cargo routes unlock at Level ${routeLock.requiredLevel}.`
+                  : routeLock.feature === 'intercontinental_ops'
+                    ? `Intercontinental routes (> 5,500 km across continents) unlock at Level ${routeLock.requiredLevel}.`
+                    : `International flights unlock at Level ${routeLock.requiredLevel}. Expand domestic routes first!`}
+              </span>
             </div>
           )}
 

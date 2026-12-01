@@ -7,6 +7,7 @@ import { LoadFactorChart } from '../dashboard/LoadFactorChart';
 import { RecentActivity } from '../dashboard/RecentActivity';
 import { StageProgress } from '../dashboard/StageProgress';
 import { LevelProgressCard } from '../dashboard/LevelProgressCard';
+import { PlayerLevelCard } from '../dashboard/PlayerLevelCard';
 import { useFinancials } from '../../hooks/useFinancials';
 import { useFleet } from '../../hooks/useFleet';
 import { useRoutes } from '../../hooks/useRoutes';
@@ -99,6 +100,8 @@ export function DashboardScreen() {
       </div>
 
       <KPIGrid kpis={kpis} />
+
+      <PlayerLevelCard />
 
       <LevelProgressCard />
 
