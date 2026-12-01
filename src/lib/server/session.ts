@@ -9,7 +9,9 @@ export const OAUTH_STATE_COOKIE_NAME = 'ae_oauth_state';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
 function getDataDir(): string {
-  const dir = path.join(process.cwd(), '.data');
+  const dir = process.env.VERCEL
+    ? path.join('/tmp', 'airline-empire-data')
+    : path.join(process.cwd(), '.data');
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
