@@ -27,6 +27,7 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
   const [destIata, setDestIata] = useState('');
   const [selectedAircraftIds, setSelectedAircraftIds] = useState<string[]>([]);
   const [frequency, setFrequency] = useState(7);
+  const [departureHour, setDepartureHour] = useState(7);
   const [prices, setPrices] = useState({ economy: 180, business: 540, first: 1050 });
   const [searchOrigin, setSearchOrigin] = useState('');
   const [searchDest, setSearchDest] = useState('');
@@ -102,6 +103,7 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
     const ok = openRoute(originIata, destIata, {
       aircraftIds: selectedAircraftIds,
       frequencyPerWeek: frequency,
+      departureHour,
       prices,
     });
     if (ok) onClose();
@@ -317,7 +319,22 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
               <span className="text-xs text-slate-500 ml-2">({frequency * selectedAircraftList.length}x total flights/wk)</span>
             </label>
             <input type="range" min={1} max={28} value={frequency} onChange={e => setFrequency(Number(e.target.value))} className="w-full accent-blue-500" />
-            <div className="flex justify-between text-xs text-slate-500 mt-1"><span>1x/wk</span><span>Daily (7x)</span><span>4x/day (28x)</span></div>
+            <div className="flex justify-between text-xs text-slate-500 mt-1"><span>1x/wk</span><span>Daily (7x = 1x PP/day)</span><span>4x/day (28x)</span></div>
+          </div>
+
+          <div className="flex items-center justify-between bg-[#0a0f1e] border border-[#1e293b] rounded-xl px-4 py-2.5">
+            <span className="text-xs text-slate-400">First Outbound Departure (PP Wave)</span>
+            <select
+              value={departureHour}
+              onChange={(e) => setDepartureHour(Number(e.target.value))}
+              className="bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1 text-xs font-mono text-sky-400"
+            >
+              {Array.from({ length: 24 }, (_, h) => (
+                <option key={h} value={h}>
+                  {String(h).padStart(2, '0')}:00
+                </option>
+              ))}
+            </select>
           </div>
 
           {(['economy', 'business', 'first'] as const).map(cls => {

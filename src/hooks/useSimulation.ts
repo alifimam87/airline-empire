@@ -3,6 +3,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useGameStore } from '../store/gameStore';
 import { GAME_CONFIG } from '../data/gameConfig';
+import { notifyDayRollover, syncClockAnchor } from '../lib/simClock';
 import type { GameSpeed } from '../types';
 
 export function useSimulation(runTicker = false) {
@@ -27,6 +28,7 @@ export function useSimulation(runTicker = false) {
 
   useEffect(() => {
     clearTick();
+    syncClockAnchor(gameDate);
     if (runTicker && isRunning && !isPaused) {
       const msPerTick = Math.max(120, Math.round((GAME_CONFIG.realSecondsPerGameDay * 1000) / gameSpeed));
       intervalRef.current = setInterval(() => {
@@ -34,7 +36,13 @@ export function useSimulation(runTicker = false) {
       }, msPerTick);
     }
     return clearTick;
-  }, [runTicker, isRunning, isPaused, gameSpeed, advanceDay, clearTick]);
+  }, [runTicker, isRunning, isPaused, gameSpeed, gameDate, advanceDay, clearTick]);
+
+  useEffect(() => {
+    if (runTicker) {
+      notifyDayRollover(gameDate);
+    }
+  }, [runTicker, gameDate]);
 
   const togglePause = useCallback(() => {
     if (isPaused) resumeGame();

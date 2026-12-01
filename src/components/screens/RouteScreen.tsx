@@ -160,7 +160,7 @@ export function RouteScreen() {
                           {route.status}
                         </Badge>
                         <span className="text-xs text-slate-400">
-                          {route.frequencyPerWeek}x/wk · {route.aircraftList.length} aircraft ({route.totalSeatsPerFlight} seats)
+                          {route.frequencyPerWeek}x/wk ({(Math.round(((route.frequencyPerWeek * Math.max(1, route.aircraftList.length)) / 7) * 10) / 10)}× PP/d · {String(route.departureHour ?? 7).padStart(2, '0')}:00) · {route.aircraftList.length} ac ({route.totalSeatsPerFlight} seats)
                         </span>
                         <span className="text-xs text-slate-500 capitalize flex items-center gap-1">
                           <Globe size={11} /> {route.type}

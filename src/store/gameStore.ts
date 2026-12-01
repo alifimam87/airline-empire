@@ -74,6 +74,7 @@ export interface GameStore extends GameState {
   resumeRoute: (routeId: string) => void;
   updateTicketPrices: (routeId: string, prices: TicketPrices) => void;
   updateFlightFrequency: (routeId: string, frequencyPerWeek: number) => void;
+  updateDepartureHour: (routeId: string, departureHour: number) => void;
 
   // Airports & Hubs
   openSecondaryHub: (iata: string) => boolean;
@@ -884,6 +885,15 @@ export const useGameStore = create<GameStore>()(
             if (ac) {
               ac.utilizationRate = aircraftManager.calculateUtilizationRate(ac, state.routes);
             }
+          }
+        });
+      },
+
+      updateDepartureHour(routeId, departureHour) {
+        set((state) => {
+          const route = state.routes.find(r => r.id === routeId);
+          if (route) {
+            route.departureHour = Math.max(0, Math.min(23, Math.floor(departureHour)));
           }
         });
       },

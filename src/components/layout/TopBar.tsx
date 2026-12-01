@@ -23,6 +23,7 @@ import { useTranslation } from '../../lib/i18n';
 import { useSimulation } from '../../hooks/useSimulation';
 import { useFinancials } from '../../hooks/useFinancials';
 import { formatCurrency } from '../../lib/utils';
+import { formatClockTime, sampleDayFraction } from '../../lib/simClock';
 import { STAGE_REQUIREMENTS, GAME_CONFIG } from '../../data/gameConfig';
 import type { GameSpeed } from '../../types';
 
@@ -64,26 +65,24 @@ export default function TopBar({
   const { netProfit } = useFinancials();
 
   const secondsPerDay = GAME_CONFIG.realSecondsPerGameDay / gameSpeed;
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const [dayFrac, setDayFrac] = useState(0);
   const dateKey = gameDate.toISOString().slice(0, 10);
+  const isRunning = useGameStore((s) => s.isRunning);
 
   useEffect(() => {
-    setElapsedSec(0);
-  }, [dateKey, gameSpeed]);
+    setDayFrac(0);
+  }, [dateKey]);
 
   useEffect(() => {
-    if (isPaused) return;
-    let last = performance.now();
     const id = setInterval(() => {
-      const now = performance.now();
-      const dt = (now - last) / 1000;
-      last = now;
-      setElapsedSec((prev) => (prev + dt >= secondsPerDay ? 0 : prev + dt));
+      setDayFrac(sampleDayFraction(isPaused, isRunning, gameSpeed, GAME_CONFIG.realSecondsPerGameDay));
     }, 100);
     return () => clearInterval(id);
-  }, [isPaused, secondsPerDay]);
+  }, [isPaused, isRunning, gameSpeed]);
 
-  const dayPct = Math.min(100, Math.round((elapsedSec / secondsPerDay) * 100));
+  const elapsedSec = dayFrac * secondsPerDay;
+  const dayPct = Math.min(100, Math.round(dayFrac * 100));
+  const liveClock = formatClockTime(dayFrac);
 
   const stageLabel = STAGE_REQUIREMENTS.find(s => s.stage === gameStage)?.label ?? 'Startup';
   const formattedDate = gameDate.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-US', {
@@ -127,6 +126,7 @@ export default function TopBar({
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
               <span className="text-[#e2e8f0] text-sm font-medium tabular-nums">{formattedDate}</span>
+              <span className="text-xs font-mono font-semibold text-sky-400 tabular-nums">{liveClock}</span>
               <span className="text-[10px] font-mono text-[#64748b] tabular-nums" title={language === 'id' ? 'Durasi 1 hari game' : 'Real seconds per game day'}>
                 {Math.max(1, Math.ceil(secondsPerDay - elapsedSec))}s
               </span>

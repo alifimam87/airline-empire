@@ -1,16 +1,22 @@
 'use client';
 // src/components/routes/RouteDetail.tsx
-import { useState } from 'react';
-import { X, Plane, DollarSign, BarChart3, Calendar, Pause, Play, Trash2, Plus, Unlink } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { X, Plane, DollarSign, BarChart3, Calendar, Pause, Play, Trash2, Plus, Unlink, Clock, ArrowRight } from 'lucide-react';
 import type { Route } from '../../types';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { AIRPORTS_BY_IATA } from '../../data/airports';
-import { formatCurrency, formatDuration, formatTicketPrice } from '../../lib/utils';
+import { GAME_CONFIG } from '../../data/gameConfig';
+import { formatCurrency, formatDuration, formatTicketPrice, cn } from '../../lib/utils';
+import { sampleDayFraction } from '../../lib/simClock';
+import { formatHourHHMM, generateRouteSchedule } from '../../engine/FlightSchedule';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import PricingPanel from './PricingPanel';
 import RouteAnalysis from './RouteAnalysis';
+
+const DAY_NAMES_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const DAY_NAMES_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 interface RouteDetailProps {
   route: Route;
@@ -18,18 +24,36 @@ interface RouteDetailProps {
 }
 
 export default function RouteDetail({ route, onClose }: RouteDetailProps) {
-  const [tab, setTab] = useState<'overview' | 'pricing' | 'schedule' | 'analysis'>('overview');
+  const [tab, setTab] = useState<'overview' | 'timetable' | 'pricing' | 'schedule' | 'analysis'>('overview');
   const {
     fleet,
     competitors,
+    gameDate,
+    isPaused,
+    isRunning,
+    gameSpeed,
     assignAircraftToRoute,
     unassignAircraft,
     updateFlightFrequency,
+    updateDepartureHour,
     suspendRoute,
     resumeRoute,
     closeRoute,
   } = useGameStore();
   const ticketCurrency = useUIStore(s => s.ticketCurrency);
+  const language = useUIStore(s => s.language);
+  const isId = language === 'id';
+
+  const [currentHour, setCurrentHour] = useState(6);
+  useEffect(() => {
+    const update = () => {
+      const frac = sampleDayFraction(isPaused, isRunning, gameSpeed, GAME_CONFIG.realSecondsPerGameDay);
+      setCurrentHour(frac * 24);
+    };
+    update();
+    const id = setInterval(update, 400);
+    return () => clearInterval(id);
+  }, [isPaused, isRunning, gameSpeed]);
 
   const origin = AIRPORTS_BY_IATA[route.originIata];
   const dest = AIRPORTS_BY_IATA[route.destIata];
@@ -49,8 +73,15 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
     c => c.isActive && (c.routes.includes(`${route.originIata}-${route.destIata}`) || c.routes.includes(`${route.destIata}-${route.originIata}`))
   );
 
+  const dayOfWeek = new Date(gameDate).getDay();
+  const dailySchedule = generateRouteSchedule(route, assignedAircraftList, dayOfWeek, true);
+  const dayNames = isId ? DAY_NAMES_ID : DAY_NAMES_EN;
+  const operatingDaysLabel = dailySchedule.operatingDaysIndices.length === 7
+    ? (isId ? 'Setiap Hari (Sen–Min)' : 'Daily (Mon–Sun)')
+    : dailySchedule.operatingDaysIndices.map(d => dayNames[d]).join(', ');
+
   return (
-    <aside className="w-[440px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden">
+    <aside className="w-[460px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden">
       {/* Header */}
       <div className="px-5 py-4 border-b border-[#1e293b] flex items-center justify-between">
         <div>
@@ -69,9 +100,10 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
       </div>
 
       {/* Tabs */}
-      <div className="px-4 pt-3 border-b border-[#1e293b] flex gap-1">
+      <div className="px-3 pt-3 border-b border-[#1e293b] flex gap-0.5 overflow-x-auto">
         {[
           { id: 'overview', label: 'Overview', icon: Plane },
+          { id: 'timetable', label: isId ? `Jadwal (${dailySchedule.tripsToday}× PP)` : `Schedule (${dailySchedule.tripsToday}× RT)`, icon: Clock },
           { id: 'pricing', label: 'Pricing', icon: DollarSign },
           { id: 'schedule', label: `Fleet (${assignedAircraftList.length})`, icon: Calendar },
           { id: 'analysis', label: 'Analysis', icon: BarChart3 },
@@ -79,7 +111,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
           <button
             key={t.id}
             onClick={() => setTab(t.id as typeof tab)}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+            className={`flex items-center gap-1 px-2.5 py-2 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${
               tab === t.id ? 'border-sky-500 text-sky-400' : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -176,6 +208,144 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
               <Button variant="danger" onClick={() => { closeRoute(route.id); onClose(); }}>
                 <Trash2 size={14} /> Close
               </Button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'timetable' && (
+          <div className="space-y-4">
+            <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-4 space-y-3">
+              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-2.5">
+                  <p className="text-slate-500">{isId ? 'PP / Hari' : 'Round-Trips / Day'}</p>
+                  <p className="text-base font-bold font-mono text-sky-400">{dailySchedule.tripsToday}× PP</p>
+                </div>
+                <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-2.5">
+                  <p className="text-slate-500">{isId ? 'Total Penerbangan' : 'Flights / Day'}</p>
+                  <p className="text-base font-bold font-mono text-slate-100">{dailySchedule.totalLegsToday} leg</p>
+                </div>
+                <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-2.5">
+                  <p className="text-slate-500">{isId ? 'Rata-rata / Hari' : 'Avg PP / Day'}</p>
+                  <p className="text-base font-bold font-mono text-emerald-400">{dailySchedule.roundTripsPerDayAvg}×</p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs pt-1 border-t border-[#1e293b]">
+                <span className="text-slate-400">{isId ? 'Hari Beroperasi:' : 'Operating Days:'}</span>
+                <span className="font-semibold text-slate-200">{operatingDaysLabel}</span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs gap-3 pt-1 border-t border-[#1e293b]">
+                <span className="text-slate-300 font-medium">
+                  {isId ? 'Jam Berangkat Pertama' : 'First Departure Hour'}
+                </span>
+                <select
+                  value={route.departureHour ?? 7}
+                  onChange={(e) => updateDepartureHour(route.id, Number(e.target.value))}
+                  className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs font-mono text-sky-400"
+                >
+                  {Array.from({ length: 24 }, (_, h) => (
+                    <option key={h} value={h}>
+                      {String(h).padStart(2, '0')}:00
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                {isId ? 'Jadwal Terbang Harian (Pulang–Pergi)' : 'Daily Round-Trip Timetable (PP)'}
+              </p>
+
+              {dailySchedule.roundTrips.map((trip) => {
+                const outDep = formatHourHHMM(trip.outbound.departHour);
+                const outArr = formatHourHHMM(trip.outbound.arriveHour);
+                const retDep = formatHourHHMM(trip.returnLeg.departHour);
+                const retArr = formatHourHHMM(trip.returnLeg.arriveHour);
+
+                const isInWindow = (start: number, end: number) =>
+                  (currentHour >= start && currentHour < end) ||
+                  (currentHour + 24 >= start && currentHour + 24 < end);
+
+                const outLive = route.status === 'active' && isInWindow(trip.outbound.departHour, trip.outbound.arriveHour);
+                const retLive = route.status === 'active' && isInWindow(trip.returnLeg.departHour, trip.returnLeg.arriveHour);
+                const transitLive = route.status === 'active' && isInWindow(trip.outbound.arriveHour, trip.returnLeg.departHour);
+
+                return (
+                  <div
+                    key={`${trip.tripIndex}-${trip.aircraftId}`}
+                    className={cn(
+                      'bg-[#111827] border rounded-xl p-3.5 text-xs space-y-2.5',
+                      (outLive || retLive) ? 'border-sky-500/70' : 'border-[#1e293b]'
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-mono font-bold">
+                          PP #{trip.tripIndex}
+                        </span>
+                        <span className="font-mono text-slate-200 font-semibold truncate">
+                          {trip.aircraftReg}
+                        </span>
+                        <span className="text-slate-500 truncate">{trip.aircraftModel}</span>
+                      </div>
+                      {(outLive || retLive) && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-900/40 border border-emerald-600/50 text-emerald-300 shrink-0">
+                          ● {isId ? 'TERBANG' : 'IN FLIGHT'}
+                        </span>
+                      )}
+                      {transitLive && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-900/30 border border-amber-700/50 text-amber-300 shrink-0">
+                          TRANSIT
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Outbound */}
+                    <div className={cn(
+                      'flex items-center justify-between rounded-lg px-3 py-2 border',
+                      outLive ? 'bg-sky-900/25 border-sky-600/50' : 'bg-[#0a0f1e] border-[#1e293b]'
+                    )}>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase text-blue-400 w-14">
+                          {isId ? 'Pergi' : 'Outbound'}
+                        </span>
+                        <span className="font-mono text-slate-300">{trip.outbound.flightNumber}</span>
+                        <span className="font-mono font-bold text-white flex items-center gap-1">
+                          {trip.outbound.fromIata} <ArrowRight size={11} className="text-blue-400" /> {trip.outbound.toIata}
+                        </span>
+                      </div>
+                      <span className="font-mono text-slate-200">
+                        {outDep.time}{outDep.nextDay ? '+1' : ''} → {outArr.time}{outArr.nextDay ? '+1' : ''}
+                      </span>
+                    </div>
+
+                    <div className="text-center text-[10px] text-slate-500">
+                      Turnaround {Math.round(trip.turnaroundHours * 60)} min @ {trip.outbound.toIata}
+                    </div>
+
+                    {/* Return */}
+                    <div className={cn(
+                      'flex items-center justify-between rounded-lg px-3 py-2 border',
+                      retLive ? 'bg-cyan-900/25 border-cyan-600/50' : 'bg-[#0a0f1e] border-[#1e293b]'
+                    )}>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-bold uppercase text-cyan-400 w-14">
+                          {isId ? 'Pulang' : 'Return'}
+                        </span>
+                        <span className="font-mono text-slate-300">{trip.returnLeg.flightNumber}</span>
+                        <span className="font-mono font-bold text-white flex items-center gap-1">
+                          {trip.returnLeg.fromIata} <ArrowRight size={11} className="text-cyan-400" /> {trip.returnLeg.toIata}
+                        </span>
+                      </div>
+                      <span className="font-mono text-slate-200">
+                        {retDep.time}{retDep.nextDay ? '+1' : ''} → {retArr.time}{retArr.nextDay ? '+1' : ''}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
