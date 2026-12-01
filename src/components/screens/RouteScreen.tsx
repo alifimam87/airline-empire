@@ -1,7 +1,7 @@
 'use client';
 // src/components/screens/RouteScreen.tsx
 import { useState, useMemo } from 'react';
-import { Map, Plus, Plane, ChevronRight, Globe, CalendarClock } from 'lucide-react';
+import { Map, Plus, Plane, ChevronRight, Globe, CalendarClock, ArrowRight } from 'lucide-react';
 import { Card, CardBody } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -9,8 +9,10 @@ import { ProgressBar } from '../ui/ProgressBar';
 import { useRoutes } from '../../hooks/useRoutes';
 import { useUIStore } from '../../store/uiStore';
 import { cn, getCountryFlag, formatTicketPrice } from '../../lib/utils';
+import { AIRPORTS_BY_IATA } from '../../data/airports';
 import OpenRouteModal from '../routes/OpenRouteModal';
 import RouteDetail from '../routes/RouteDetail';
+import { formatHourHHMM, getEffectiveRouteLegs, getEffectiveRouteWaypoints } from '../../engine/FlightSchedule';
 import { useTranslation } from '../../lib/i18n';
 
 export function RouteScreen() {
@@ -37,12 +39,17 @@ export function RouteScreen() {
       if (filterType !== 'all' && r.type !== filterType) return false;
       if (search) {
         const q = search.toLowerCase();
+        const wps = getEffectiveRouteWaypoints(r, r.aircraftList);
         return (
           r.originIata.toLowerCase().includes(q) ||
           r.destIata.toLowerCase().includes(q) ||
           r.flightNumber.toLowerCase().includes(q) ||
           (r.origin?.city.toLowerCase().includes(q) ?? false) ||
-          (r.dest?.city.toLowerCase().includes(q) ?? false)
+          (r.dest?.city.toLowerCase().includes(q) ?? false) ||
+          wps.some(code =>
+            code.toLowerCase().includes(q) ||
+            (AIRPORTS_BY_IATA[code]?.city.toLowerCase().includes(q) ?? false)
+          )
         );
       }
       return true;
@@ -52,8 +59,8 @@ export function RouteScreen() {
   const selectedRoute = routes.find(r => r.id === selectedRouteId) ?? null;
 
   return (
-    <div className="flex h-full bg-[#0a0f1e] overflow-hidden">
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+    <div className="flex h-full bg-[#0a0f1e] overflow-hidden relative">
+      <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
             <h1 className="text-xl font-bold text-slate-100">{t('routesTitle')}</h1>
@@ -135,7 +142,12 @@ export function RouteScreen() {
           </Card>
         ) : (
           <div className="space-y-3">
-            {filteredRoutes.map(route => (
+            {filteredRoutes.map(route => {
+              const wpList = getEffectiveRouteWaypoints(route, route.aircraftList);
+              const legs = getEffectiveRouteLegs(route, route.aircraftList);
+              const isMultiLeg = wpList.length >= 4 || (wpList.length === 3 && wpList[0] !== wpList[2]);
+
+              return (
               <Card
                 key={route.id}
                 hover
@@ -143,16 +155,55 @@ export function RouteScreen() {
                 className={cn(selectedRouteId === route.id && 'border-blue-500 ring-1 ring-blue-500/30')}
               >
                 <CardBody className="p-4">
-                  <div className="flex items-center gap-4">
-                    <div className="text-center min-w-[110px]">
-                      <div className="flex items-center gap-1.5 justify-center">
-                        <span>{getCountryFlag(route.origin?.countryCode ?? '')}</span>
-                        <span className="text-sm font-bold text-slate-100 font-mono">{route.originIata}</span>
-                        <Plane className="w-3 h-3 text-blue-400 rotate-90" />
-                        <span className="text-sm font-bold text-slate-100 font-mono">{route.destIata}</span>
-                        <span>{getCountryFlag(route.dest?.countryCode ?? '')}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">{route.flightNumber} · {route.distanceFormatted}</p>
+                  <div className="flex flex-col lg:flex-row lg:items-center gap-3.5 lg:gap-4">
+                    <div className="min-w-0 lg:min-w-[180px] lg:max-w-[280px]">
+                      {isMultiLeg ? (
+                        <div className="flex items-center gap-1 flex-wrap font-mono text-sm font-bold text-slate-100">
+                          {wpList.map((code, idx) => (
+                            <span key={`${code}-${idx}`} className="inline-flex items-center gap-1">
+                              {idx > 0 && <ArrowRight className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                              <span className="inline-flex items-center gap-1">
+                                <span className="text-xs">{getCountryFlag(AIRPORTS_BY_IATA[code]?.countryCode ?? '')}</span>
+                                <span>{code}</span>
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <span>{getCountryFlag(route.origin?.countryCode ?? '')}</span>
+                          <span className="text-sm font-bold text-slate-100 font-mono inline-flex items-center gap-1.5">
+                            <span>{route.originIata}</span>
+                            {route.isOneWay ? (
+                              <ArrowRight className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            ) : (
+                              <span>↔</span>
+                            )}
+                            <span>{route.destIata}</span>
+                          </span>
+                          <span>{getCountryFlag(route.dest?.countryCode ?? '')}</span>
+                        </div>
+                      )}
+
+                      <p className="text-[11px] text-slate-500 mt-1 truncate" title={wpList.join(' → ')}>
+                        {route.flightNumber} · {route.distanceFormatted}
+                        {isMultiLeg ? ` · ${legs.length} Leg` : ''}
+                      </p>
+
+                      {isMultiLeg && (
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {legs.map((leg) => (
+                            <span
+                              key={`${route.id}-${leg.legIndex}`}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0a0f1e] border border-[#1e293b] text-[10px] font-mono text-sky-300"
+                            >
+                              <span>{leg.fromIata}</span>
+                              <ArrowRight className="w-2.5 h-2.5 text-sky-400" />
+                              <span>{leg.toIata}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex-1 min-w-0">
@@ -161,7 +212,7 @@ export function RouteScreen() {
                           {route.status}
                         </Badge>
                         <span className="text-xs text-slate-400">
-                          {route.frequencyPerWeek}x/wk ({(Math.round(((route.frequencyPerWeek * Math.max(1, route.aircraftList.length)) / 7) * 10) / 10)}× PP/d · {String(route.departureHour ?? 7).padStart(2, '0')}:00) · {route.aircraftList.length} ac ({route.totalSeatsPerFlight} seats)
+                          {route.frequencyPerWeek}x/wk ({(Math.round(((route.frequencyPerWeek * Math.max(1, route.aircraftList.length)) / 7) * 10) / 10)}× {route.isOneWay ? '1-Arah' : 'Rotasi'}/d · {formatHourHHMM(route.departureHour ?? 7).time}) · {route.aircraftList.length} ac ({route.totalSeatsPerFlight} seats)
                         </span>
                         <span className="text-xs text-slate-500 capitalize flex items-center gap-1">
                           <Globe size={11} /> {route.type}
@@ -183,32 +234,35 @@ export function RouteScreen() {
                       </div>
                     </div>
 
-                    <div className="text-right hidden md:block">
-                      <p className={cn('text-sm font-bold font-mono', route.isProfitable ? 'text-emerald-400' : 'text-red-400')}>
-                        {route.isProfitable ? '+' : ''}{route.profitFormatted}/mo
-                      </p>
-                      <p className="text-xs text-slate-500">Rev: {route.revenueFormatted}</p>
+                    <div className="flex items-center justify-between lg:justify-end gap-3 pt-1 lg:pt-0 border-t lg:border-t-0 border-[#1e293b]/70">
+                      <div className="text-left lg:text-right">
+                        <p className={cn('text-sm font-bold font-mono', route.isProfitable ? 'text-emerald-400' : 'text-red-400')}>
+                          {route.isProfitable ? '+' : ''}{route.profitFormatted}/mo
+                        </p>
+                        <p className="text-xs text-slate-500">Rev: {route.revenueFormatted}</p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          selectRoute(route.id);
+                          setView('flight-schedule');
+                        }}
+                        title={t('navSchedule')}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0a0f1e] border border-[#1e293b] hover:border-blue-500 text-xs font-medium text-sky-400 flex items-center gap-1 shrink-0"
+                      >
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>{t('navSchedule')}</span>
+                      </button>
+
+                      <ChevronRight className="w-4 h-4 text-slate-600 hidden sm:block" />
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        selectRoute(route.id);
-                        setView('flight-schedule');
-                      }}
-                      title={t('navSchedule')}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#0a0f1e] border border-[#1e293b] hover:border-blue-500 text-xs font-medium text-sky-400 flex items-center gap-1 shrink-0"
-                    >
-                      <CalendarClock className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">{t('navSchedule')}</span>
-                    </button>
-
-                    <ChevronRight className="w-4 h-4 text-slate-600" />
                   </div>
                 </CardBody>
               </Card>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

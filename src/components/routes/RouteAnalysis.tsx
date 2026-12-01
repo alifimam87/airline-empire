@@ -98,7 +98,8 @@ export default function RouteAnalysis({ route }: { route: Route }) {
               <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false}
                 tickFormatter={v => formatCurrency(v, 'USD', true)} width={52} />
               <Tooltip
-                contentStyle={{ backgroundColor: '#0d1529', border: '1px solid #1e293b', borderRadius: '8px', fontSize: '11px' }}
+                contentStyle={{ backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '8px', fontSize: '11px', color: 'var(--text-primary)' }}
+                itemStyle={{ color: 'var(--text-primary)' }}
                 formatter={(v: any) => formatCurrency(v, 'USD', true)}
               />
               <Line type="monotone" dataKey="profit" stroke="#10b981" strokeWidth={2} dot={false} />

@@ -11,6 +11,7 @@ import {
   Users,
   Briefcase,
   ChevronRight,
+  X,
 } from 'lucide-react';
 import type { ActiveView } from '../../store/uiStore';
 import { useGameStore } from '../../store/gameStore';
@@ -22,9 +23,11 @@ import { useTranslation } from '../../lib/i18n';
 interface SidebarProps {
   activeScreen: ActiveView;
   onNavigate: (s: ActiveView) => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
-export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
+export default function Sidebar({ activeScreen, onNavigate, mobileOpen = false, onCloseMobile }: SidebarProps) {
   const { t } = useTranslation();
   const airline = useGameStore((s) => s.airline);
   const fleet = useGameStore((s) => s.fleet);
@@ -49,7 +52,7 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
     { id: 'company', label: t('navCompany'), icon: Briefcase },
   ];
 
-  return (
+  const sidebarContent = (
     <aside className="w-[260px] flex-shrink-0 h-full flex flex-col bg-[#0d1529] border-r border-[#1e293b] relative overflow-hidden">
       <div
         className="absolute top-0 left-0 right-0 h-32 pointer-events-none"
@@ -58,19 +61,31 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
 
       {/* Airline Header */}
       <div className="relative px-5 pt-5 pb-4 border-b border-[#1e293b]">
-        <div className="flex items-center gap-3">
-          <div
-            className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 text-white font-bold text-sm shadow-lg"
-            style={{ background: `linear-gradient(135deg, ${airline?.logoColor ?? '#3b82f6'}, #06b6d4)` }}
-          >
-            {airline?.iataCode ?? 'AE'}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 text-white font-bold text-sm shadow-lg"
+              style={{ background: `linear-gradient(135deg, ${airline?.logoColor ?? '#3b82f6'}, #06b6d4)` }}
+            >
+              {airline?.iataCode ?? 'AE'}
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[#e2e8f0] font-bold text-sm truncate leading-tight">
+                {airline?.name ?? 'Airline Empire'}
+              </h1>
+              <p className="text-[#64748b] text-xs mt-0.5">Hub: {airline?.hubIata ?? '—'}</p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-[#e2e8f0] font-bold text-sm truncate leading-tight">
-              {airline?.name ?? 'Airline Empire'}
-            </h1>
-            <p className="text-[#64748b] text-xs mt-0.5">Hub: {airline?.hubIata ?? '—'}</p>
-          </div>
+          {onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1a2235]"
+              aria-label="Close navigation"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="mt-3 flex items-center gap-2 flex-wrap">
@@ -97,7 +112,10 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
           return (
             <button
               key={item.id}
-              onClick={() => onNavigate(item.id)}
+              onClick={() => {
+                onNavigate(item.id);
+                onCloseMobile?.();
+              }}
               className={`
                 w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium
                 group relative transition-all duration-150
@@ -118,7 +136,7 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
                 className={`w-4 h-4 flex-shrink-0 ${active ? 'text-[#3b82f6]' : 'text-[#475569] group-hover:text-[#94a3b8]'}`}
                 strokeWidth={active ? 2.5 : 2}
               />
-              <span className="flex-1 text-left">{item.label}</span>
+              <span className="flex-1 text-left truncate">{item.label}</span>
               {item.badge !== undefined && (
                 <span
                   className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[20px] text-center ${
@@ -150,5 +168,27 @@ export default function Sidebar({ activeScreen, onNavigate }: SidebarProps) {
         </div>
       </div>
     </aside>
+  );
+
+  return (
+    <>
+      {/* Desktop persistent sidebar */}
+      <div className="hidden lg:flex h-full flex-shrink-0">
+        {sidebarContent}
+      </div>
+
+      {/* Mobile / Tablet slide-over drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-[1px]"
+            onClick={onCloseMobile}
+          />
+          <div className="relative z-10 h-full shadow-2xl">
+            {sidebarContent}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

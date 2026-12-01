@@ -114,10 +114,17 @@ export interface Aircraft {
   totalRevenueGenerated: number;
   totalFuelCost: number;
 
-  // Assignment
+  // Assignment & Scheduling
   routeId: UUID | null;
   assignedRouteId: UUID | null;
   assignedRouteLabel?: string;
+  preferredDepartureHour?: number; // 0..23.75 (default 7 = 07:00)
+  preferredReturnHour?: number | null; // Optional fixed return departure hour (null = quickest turnaround)
+  customSchedule?: boolean; // True when aircraft has independent departure/return schedule override
+  rotation?: {
+    waypoints: IATA[];
+    routeIds: UUID[];
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +198,10 @@ export interface RouteSettings {
   aircraftIds?: UUID[];
   frequencyPerWeek: number;
   departureHour?: number;
+  returnDepartureHour?: number | null;
   prices: TicketPrices;
+  waypoints?: IATA[];
+  isOneWay?: boolean;
 }
 
 export interface RouteStats {
@@ -220,6 +230,8 @@ export interface Route {
   flightNumber: string;
   originIata: IATA;
   destIata: IATA;
+  waypoints?: IATA[]; // Full ordered cycle e.g. ['CGK','DPS','LOP','CGK'] or ['CGK','SUB'] (if SUB is a hub)
+  isOneWay?: boolean; // True only when terminating at another player hub
   type: RouteType;
   distanceKm: number;
   flightDurationHours: number;
@@ -228,6 +240,8 @@ export interface Route {
   assignedAircraftIds: UUID[];
   frequencyPerWeek: number;
   departureHour: number;
+  returnDepartureHour?: number | null;
+  flightOverrides?: Record<string, number>; // flightNumber (e.g. 'BT1011A', 'BT1012A') -> custom departHour
   prices: TicketPrices;
   cabinOverrides?: Record<string, CabinConfig[]>; // modelId -> route-specific seat layout
   referencePrice: number;

@@ -12,6 +12,9 @@ import { sampleDayFraction } from '../../lib/simClock';
 import {
   evaluateAircraftLiveState,
   generateRouteSchedule,
+  getRouteLegs,
+  getRouteWaypoints,
+  resolveRunwaySchedules,
   type LivePlaneTelemetry,
   type ScheduledRoundTrip,
 } from '../../engine/FlightSchedule';
@@ -47,17 +50,27 @@ const TILE_PROVIDERS: Record<MapStyle, { url: string; attribution: string; subdo
 interface WorldMapProps {
   showPlayerRoutes: boolean;
   showCompetitorRoutes: boolean;
+  showCompetitorTraffic?: boolean;
   showAllAirports: boolean;
+  showCallsigns?: boolean;
   mapStyle: MapStyle;
   focusAircraftKey?: string | null;
+  followAircraftKey?: string | null;
+  onSelectAircraft?: (key: string | null) => void;
+  onFollowStop?: () => void;
 }
 
 export default function WorldMap({
   showPlayerRoutes,
   showCompetitorRoutes,
+  showCompetitorTraffic = true,
   showAllAirports,
+  showCallsigns = true,
   mapStyle,
   focusAircraftKey,
+  followAircraftKey,
+  onSelectAircraft,
+  onFollowStop,
 }: WorldMapProps) {
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
@@ -67,13 +80,17 @@ export default function WorldMap({
   const layersRef = useRef<{
     airports: L.LayerGroup;
     routes: L.LayerGroup;
+    trails: L.LayerGroup;
     planes: L.LayerGroup;
     competitorRoutes: L.LayerGroup;
+    competitorPlanes: L.LayerGroup;
   }>({
     airports: L.layerGroup(),
     routes: L.layerGroup(),
+    trails: L.layerGroup(),
     planes: L.layerGroup(),
     competitorRoutes: L.layerGroup(),
+    competitorPlanes: L.layerGroup(),
   });
 
   const routes = useGameStore((s) => s.routes);
@@ -91,6 +108,11 @@ export default function WorldMap({
   useEffect(() => {
     simRef.current = { isPaused, isRunning, gameSpeed };
   }, [isPaused, isRunning, gameSpeed]);
+
+  const trackerOptsRef = useRef({ showCallsigns, followAircraftKey, onSelectAircraft, onFollowStop });
+  useEffect(() => {
+    trackerOptsRef.current = { showCallsigns, followAircraftKey, onSelectAircraft, onFollowStop };
+  }, [showCallsigns, followAircraftKey, onSelectAircraft, onFollowStop]);
 
   const planeMarkersByKeyRef = useRef<Map<string, L.Marker>>(new Map());
 
@@ -113,8 +135,14 @@ export default function WorldMap({
 
     layersRef.current.competitorRoutes.addTo(map);
     layersRef.current.routes.addTo(map);
+    layersRef.current.trails.addTo(map);
     layersRef.current.airports.addTo(map);
+    layersRef.current.competitorPlanes.addTo(map);
     layersRef.current.planes.addTo(map);
+
+    map.on('dragstart', () => {
+      trackerOptsRef.current.onFollowStop?.();
+    });
 
     map.on('zoomend moveend', () => {
       setViewportTick(t => t + 1);
@@ -172,9 +200,11 @@ export default function WorldMap({
     const zoom = map.getZoom();
     const bounds = map.getBounds().pad(0.15);
     const hubSet = new Set(hubs.map(h => h.iata));
-    const operatedSet = new Set([
+    const operatedSet = new Set<string>([
       ...routes.map(r => r.originIata),
       ...routes.map(r => r.destIata),
+      ...routes.flatMap(r => r.waypoints ?? []),
+      ...fleet.flatMap(a => a.rotation?.waypoints ?? []),
     ]);
 
     for (const airport of AIRPORTS) {
@@ -233,11 +263,13 @@ export default function WorldMap({
     }
   }, [showAllAirports, routes, hubs, viewportTick, isLightMap]);
 
-  // Player routes + real-time schedule-synced oriented airplane icons with rich telemetry popups
+  // Player routes + real-time schedule-synced oriented airplane icons with flight trails, callsign badges & telemetry
   useEffect(() => {
     const routeLayer = layersRef.current.routes;
+    const trailLayer = layersRef.current.trails;
     const planeLayer = layersRef.current.planes;
     routeLayer.clearLayers();
+    trailLayer.clearLayers();
     planeLayer.clearLayers();
     planeMarkersByKeyRef.current.clear();
 
@@ -255,9 +287,13 @@ export default function WorldMap({
     interface AnimatedPlane {
       key: string;
       points: [number, number][];
+      legPoints: Map<string, [number, number][]>;
       marker: L.Marker;
+      trailLine: L.Polyline;
+      trailColor?: string;
       rotEl: HTMLElement | null;
       svgPathEl: SVGPathElement | null;
+      labelEl: HTMLElement | null;
       trips: ScheduledRoundTrip[];
       routeProfit: number;
       routeRevenue: number;
@@ -271,6 +307,7 @@ export default function WorldMap({
     }
 
     const activePlanes: AnimatedPlane[] = [];
+    const runwaySchedules = resolveRunwaySchedules(routes, fleet, AIRPORTS_BY_IATA, dayOfWeek, true);
 
     routes.forEach((route) => {
       const origin = AIRPORTS_BY_IATA[route.originIata];
@@ -285,25 +322,78 @@ export default function WorldMap({
             : '#d97706';
       const weight = route.loadFactor >= 0.75 ? 3 : 2.2;
       const arcSegments = 96;
-      const points = greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], arcSegments);
+      const wpList = getRouteWaypoints(route);
+      const routeLegs = getRouteLegs(route);
+      const legPoints = new Map<string, [number, number][]>();
+      const combinedArc: [number, number][] = [];
+      const itineraryLabel = wpList.join(' → ');
+      const isMultiOrOneWay = wpList.length >= 4 || !!route.isOneWay || (wpList.length === 3 && wpList[0] !== wpList[2]);
 
-      const line = L.polyline(points, {
-        color,
-        weight,
-        opacity: route.status === 'active' ? 0.88 : 0.45,
-        dashArray: route.status === 'active' ? undefined : '6, 6',
-      });
+      const bindSegmentPopupAndArrow = (
+        pts: [number, number][],
+        fromCode: string,
+        toCode: string,
+        legIdx: number,
+        chainLabel: string,
+        lineColor: string,
+        lineWeight: number
+      ) => {
+        const segLine = L.polyline(pts, {
+          color: lineColor,
+          weight: lineWeight,
+          opacity: route.status === 'active' ? 0.62 : 0.35,
+          dashArray: route.status === 'active' ? '4, 5' : '6, 6',
+        });
+        segLine.bindTooltip(
+          `${route.flightNumber} · ${fromCode} → ${toCode} (Leg #${legIdx + 1})`,
+          { sticky: true }
+        );
+        segLine.bindPopup(
+          `<div style="background:${popupBg};border:1px solid ${popupBorder};border-radius:10px;padding:12px;font-family:sans-serif;min-width:205px;">
+            <div style="font-size:14px;font-weight:bold;color:${titleColor};">${route.flightNumber}: ${fromCode} → ${toCode}</div>
+            <div style="font-size:10px;color:#38bdf8;margin-top:2px;font-family:monospace;">${chainLabel}</div>
+            <div style="font-size:11px;color:${subColor};margin-top:4px;">Load Factor: <b style="color:#2563eb;">${Math.round(route.loadFactor * 100)}%</b></div>
+            <div style="font-size:11px;color:${subColor};">Frequency: ${route.frequencyPerWeek}x / week</div>
+            <div style="font-size:11px;color:${subColor};">Est. Profit: <b style="color:${route.monthlyProfit >= 0 ? '#10b981' : '#ef4444'};">${formatCurrency(route.monthlyProfit, 'USD', true)}/mo</b></div>
+          </div>`,
+          { className: 'dark-popup', maxWidth: 260 }
+        );
+        routeLayer.addLayer(segLine);
 
-      line.bindPopup(
-        `<div style="background:${popupBg};border:1px solid ${popupBorder};border-radius:10px;padding:12px;font-family:sans-serif;min-width:190px;">
-          <div style="font-size:14px;font-weight:bold;color:${titleColor};">${route.flightNumber}: ${route.originIata} ↔ ${route.destIata}</div>
-          <div style="font-size:11px;color:${subColor};margin-top:4px;">Load Factor: <b style="color:#2563eb;">${Math.round(route.loadFactor * 100)}%</b></div>
-          <div style="font-size:11px;color:${subColor};">Frequency: ${route.frequencyPerWeek}x / week</div>
-          <div style="font-size:11px;color:${subColor};">Est. Profit: <b style="color:${route.monthlyProfit >= 0 ? '#10b981' : '#ef4444'};">${formatCurrency(route.monthlyProfit, 'USD', true)}/mo</b></div>
-        </div>`,
-        { className: 'dark-popup', maxWidth: 230 }
-      );
-      routeLayer.addLayer(line);
+        if (isMultiOrOneWay || chainLabel.split(' → ').length >= 4) {
+          const midIdx = Math.floor(pts.length / 2);
+          const pA = pts[Math.max(0, midIdx - 1)];
+          const pB = pts[Math.min(pts.length - 1, midIdx + 1)] ?? pA;
+          const midLatRad = ((pA[0] + pB[0]) * 0.5 * Math.PI) / 180;
+          const segAngle = (Math.atan2((pB[1] - pA[1]) * Math.cos(midLatRad), pB[0] - pA[0]) * 180) / Math.PI;
+          const arrowMarker = L.marker(pts[midIdx], {
+            interactive: false,
+            icon: L.divIcon({
+              className: 'route-leg-arrow',
+              iconSize: [14, 14],
+              iconAnchor: [7, 7],
+              html: `<div style="width:14px;height:14px;display:flex;align-items:center;justify-content:center;transform:rotate(${segAngle.toFixed(1)}deg);">
+                <svg width="11" height="11" viewBox="0 0 12 12"><path fill="${lineColor}" d="M6 1L11 10L6 7.5L1 10Z"/></svg>
+              </div>`,
+            }),
+          });
+          routeLayer.addLayer(arrowMarker);
+        }
+      };
+
+      for (const leg of routeLegs) {
+        const a = AIRPORTS_BY_IATA[leg.fromIata];
+        const b = AIRPORTS_BY_IATA[leg.toIata];
+        if (!a || !b) continue;
+        const pts = greatCirclePoints([a.lat, a.lng], [b.lat, b.lng], arcSegments);
+        legPoints.set(`${leg.fromIata}-${leg.toIata}`, pts);
+        if (combinedArc.length === 0) combinedArc.push(...pts);
+        else combinedArc.push(...pts.slice(1));
+        bindSegmentPopupAndArrow(pts, leg.fromIata, leg.toIata, leg.legIndex, itineraryLabel, color, weight * 0.85);
+      }
+      const points = combinedArc.length >= 2
+        ? combinedArc
+        : greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], arcSegments);
 
       if (route.status !== 'active') return;
 
@@ -316,7 +406,7 @@ export default function WorldMap({
 
       if (activeFleet.length === 0) return;
 
-      const schedule = generateRouteSchedule(route, activeFleet, dayOfWeek, true);
+      const schedule = runwaySchedules.get(route.id) ?? generateRouteSchedule(route, activeFleet, dayOfWeek, true);
       const tripsByAircraft = new Map<string, ScheduledRoundTrip[]>();
       for (const trip of schedule.roundTrips) {
         const key = trip.aircraftId ?? `${route.id}-default`;
@@ -329,15 +419,43 @@ export default function WorldMap({
         const acTrips = tripsByAircraft.get(ac.id);
         if (!acTrips || acTrips.length === 0) return;
 
+        // Also compute & draw individual directional segment arcs for aircraft-specific multi-leg rotations
+        const acLegPoints = new Map(legPoints);
+        if (ac.rotation?.waypoints && ac.rotation.waypoints.length >= 2) {
+          const rotChainLabel = ac.rotation.waypoints.join(' → ');
+          for (let idx = 0; idx < ac.rotation.waypoints.length - 1; idx++) {
+            const fromCode = ac.rotation.waypoints[idx];
+            const toCode = ac.rotation.waypoints[idx + 1];
+            const a = AIRPORTS_BY_IATA[fromCode];
+            const b = AIRPORTS_BY_IATA[toCode];
+            if (!a || !b) continue;
+            const segKey = `${fromCode}-${toCode}`;
+            let pts = acLegPoints.get(segKey);
+            if (!pts) {
+              pts = greatCirclePoints([a.lat, a.lng], [b.lat, b.lng], arcSegments);
+              acLegPoints.set(segKey, pts);
+            }
+            if (ac.rotation.waypoints.length > wpList.length) {
+              bindSegmentPopupAndArrow(pts, fromCode, toCode, idx, rotChainLabel, '#06b6d4', 2.2);
+            }
+          }
+        }
+
         const key = `${route.id}:${ac.id}`;
+        const labelBg = isLightMap ? 'rgba(255,255,255,0.92)' : 'rgba(13,21,41,0.9)';
+        const labelBorder = isLightMap ? '#94a3b8' : '#334155';
+        const labelText = isLightMap ? '#0f172a' : '#e2e8f0';
         const icon = L.divIcon({
           className: 'airline-plane-icon',
-          iconSize: [24, 24],
-          iconAnchor: [12, 12],
-          html: `<div class="plane-rotator" style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;transform:rotate(0deg);transition:none;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">
-            <svg width="20" height="20" viewBox="0 0 24 24" stroke="#ffffff" stroke-width="1.35" stroke-linejoin="round">
-              <path class="plane-body" fill="${isLightMap ? '#0284c7' : '#38bdf8'}" d="M12 2L14.5 9.5L22 12L14.5 14L14.5 19.5L17.5 21.5L12 20L6.5 21.5L9.5 19.5L9.5 14L2 12L9.5 9.5Z"/>
-            </svg>
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+          html: `<div style="position:relative;width:28px;height:28px;display:flex;align-items:center;justify-content:center;">
+            <div class="plane-rotator" style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;transform:rotate(0deg);transition:none;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));">
+              <svg width="20" height="20" viewBox="0 0 24 24" stroke="#ffffff" stroke-width="1.35" stroke-linejoin="round">
+                <path class="plane-body" fill="${isLightMap ? '#0284c7' : '#38bdf8'}" d="M12 2L14.5 9.5L22 12L14.5 14L14.5 19.5L17.5 21.5L12 20L6.5 21.5L9.5 19.5L9.5 14L2 12L9.5 9.5Z"/>
+              </svg>
+            </div>
+            <span class="plane-label" style="position:absolute;top:24px;left:50%;transform:translateX(-50%);white-space:nowrap;font-family:monospace;font-size:9px;font-weight:700;padding:1px 4px;border-radius:4px;background:${labelBg};border:1px solid ${labelBorder};color:${labelText};pointer-events:none;box-shadow:0 2px 4px rgba(0,0,0,0.25);"></span>
           </div>`,
         });
 
@@ -365,9 +483,9 @@ export default function WorldMap({
             </div>
             <div style="font-size:12px;font-weight:600;color:${titleColor};margin-top:3px;">${ac.modelName}</div>
             <div style="font-size:10px;color:${subColor};text-transform:uppercase;">${ac.category} · ${estPax} · Cond ${Math.round(ac.condition * 100)}%</div>
-            <div style="margin-top:8px;padding-top:8px;border-top:1px solid ${popupBorder};font-size:11px;display:flex;justify-content:space-between;color:${titleColor};">
-              <span><b>${tel.activeFlightNumber}</b> · ${tel.fromIata} → ${tel.toIata}</span>
-              <span style="font-family:monospace;color:#38bdf8;">${tel.departFormatted}–${tel.arriveFormatted}</span>
+            <div style="margin-top:8px;padding-top:8px;border-top:1px solid ${popupBorder};font-size:11px;display:flex;justify-content:space-between;color:${titleColor};gap:6px;">
+              <span><b>${tel.activeFlightNumber}</b> · ${tel.fromIata} → ${tel.toIata}${tel.activeRunway ? ` <span style="color:#94a3b8;font-size:10px;">(RWY ${tel.activeRunway}${tel.atcDelayMinutes ? ` · +${tel.atcDelayMinutes}m` : ''})</span>` : ''}</span>
+              <span style="font-family:monospace;color:#38bdf8;white-space:nowrap;">${tel.departFormatted}–${tel.arriveFormatted}</span>
             </div>
             <div style="margin-top:6px;display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11px;">
               <div>
@@ -393,10 +511,16 @@ export default function WorldMap({
         const initFrac = sampleDayFraction(simRef.current.isPaused, simRef.current.isRunning, simRef.current.gameSpeed, GAME_CONFIG.realSecondsPerGameDay);
         const initTel = evaluateAircraftLiveState(acTrips, initFrac * 24)!;
         const planeMarker = L.marker(points[0], { icon, interactive: true, zIndexOffset: 500 });
+        const trailLine = L.polyline([], {
+          color: isLightMap ? '#0284c7' : '#38bdf8',
+          weight: 3.2,
+          opacity: 0.92,
+          interactive: false,
+        }).addTo(trailLayer);
 
         planeMarker.bindTooltip(
           `${ac.registration} · ${ac.modelName} | ${route.originIata}↔${route.destIata} | ${route.monthlyProfit >= 0 ? '+' : ''}${formatCurrency(route.monthlyProfit, 'USD', true)}/mo`,
-          { direction: 'top', offset: [0, -12] }
+          { direction: 'top', offset: [0, -14] }
         );
         planeMarker.bindPopup(buildPopup(initTel), { className: 'dark-popup', maxWidth: 280 });
         planeLayer.addLayer(planeMarker);
@@ -405,13 +529,17 @@ export default function WorldMap({
         const el = planeMarker.getElement();
         const rotEl = (el?.querySelector('.plane-rotator') as HTMLElement | null) ?? null;
         const svgPathEl = (el?.querySelector('.plane-body') as SVGPathElement | null) ?? null;
+        const labelEl = (el?.querySelector('.plane-label') as HTMLElement | null) ?? null;
 
         const planeEntry: AnimatedPlane = {
           key,
           points,
+          legPoints: acLegPoints,
           marker: planeMarker,
+          trailLine,
           rotEl,
           svgPathEl,
+          labelEl,
           trips: acTrips,
           routeProfit: route.monthlyProfit,
           routeRevenue: route.monthlyRevenue,
@@ -423,6 +551,10 @@ export default function WorldMap({
           buildPopup,
           lastTel: initTel,
         };
+
+        planeMarker.on('click', () => {
+          trackerOptsRef.current.onSelectAircraft?.(key);
+        });
 
         planeMarker.on('popupopen', () => {
           if (planeEntry.lastTel) {
@@ -438,9 +570,11 @@ export default function WorldMap({
 
     let frameId = 0;
     let lastPopupSyncMs = 0;
+    let lastFollowPanMs = 0;
 
     const animate = (now: number) => {
       const { isPaused: paused, isRunning: running, gameSpeed: speed } = simRef.current;
+      const { showCallsigns: displayLabels, followAircraftKey: followKey } = trackerOptsRef.current;
       const dayFrac = sampleDayFraction(paused, running, speed, GAME_CONFIG.realSecondsPerGameDay);
       const currentHour = dayFrac * 24;
       const shouldSyncPopups = now - lastPopupSyncMs > 450;
@@ -451,48 +585,57 @@ export default function WorldMap({
         if (!tel) continue;
         p.lastTel = tel;
 
-        const totalPts = p.points.length - 1;
-        let t = 0;
-        let isReturn = false;
-        if (tel.phase === 'outbound') {
-          t = tel.legProgress;
-          isReturn = false;
-        } else if (tel.phase === 'return') {
-          t = 1 - tel.legProgress;
-          isReturn = true;
-        } else if (tel.phase === 'turnaround_dest') {
-          t = 1;
-          isReturn = true;
-        } else {
-          t = 0;
-          isReturn = false;
-        }
+        const segPts = p.legPoints.get(`${tel.fromIata}-${tel.toIata}`) ?? p.points;
+        const totalPts = segPts.length - 1;
+        const t = tel.isAirborne ? tel.legProgress : 0;
+        const isReturn = tel.phase === 'return';
 
         const exactIdx = t * totalPts;
         const i0 = Math.min(totalPts - 1, Math.floor(exactIdx));
         const frac = exactIdx - i0;
-        const p0 = p.points[i0];
-        const p1 = p.points[i0 + 1] ?? p0;
+        const p0 = segPts[i0];
+        const p1 = segPts[i0 + 1] ?? p0;
 
         const lat = p0[0] + (p1[0] - p0[0]) * frac;
         const lng = p0[1] + (p1[1] - p0[1]) * frac;
         p.marker.setLatLng([lat, lng]);
 
-        const fromPt = isReturn ? p1 : p0;
-        const toPt = isReturn ? p0 : p1;
-        const midLatRad = ((fromPt[0] + toPt[0]) * 0.5 * Math.PI) / 180;
-        const dx = (toPt[1] - fromPt[1]) * Math.cos(midLatRad);
-        const dy = toPt[0] - fromPt[0];
+        if (tel.isAirborne && segPts.length >= 2) {
+          const travelled = segPts.slice(0, i0 + 1);
+          travelled.push([lat, lng]);
+          p.trailLine.setLatLngs(travelled);
+          const nextTrailCol = isReturn ? (isLightMap ? '#0891b2' : '#22d3ee') : (isLightMap ? '#0284c7' : '#38bdf8');
+          if (p.trailColor !== nextTrailCol) {
+            p.trailColor = nextTrailCol;
+            p.trailLine.setStyle({ color: nextTrailCol, opacity: 0.9 });
+          }
+        } else {
+          p.trailLine.setLatLngs([]);
+        }
+
+        const midLatRad = ((p0[0] + p1[0]) * 0.5 * Math.PI) / 180;
+        const dx = (p1[1] - p0[1]) * Math.cos(midLatRad);
+        const dy = p1[0] - p0[0];
         const angleDeg = (Math.atan2(dx, dy) * 180) / Math.PI;
 
-        if (!p.rotEl || !p.svgPathEl) {
+        if (!p.rotEl || !p.svgPathEl || !p.labelEl) {
           const el = p.marker.getElement();
           p.rotEl = (el?.querySelector('.plane-rotator') as HTMLElement | null) ?? null;
           p.svgPathEl = (el?.querySelector('.plane-body') as SVGPathElement | null) ?? null;
+          p.labelEl = (el?.querySelector('.plane-label') as HTMLElement | null) ?? null;
         }
         if (p.rotEl) {
           p.rotEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
           p.rotEl.style.opacity = tel.isAirborne ? '1' : '0.68';
+        }
+        if (p.labelEl) {
+          p.labelEl.style.display = displayLabels ? 'inline-block' : 'none';
+          if (displayLabels) {
+            const labelTxt = `${tel.activeFlightNumber} ${tel.isAirborne ? '✈' : '⏸'}`;
+            if (p.labelEl.textContent !== labelTxt) {
+              p.labelEl.textContent = labelTxt;
+            }
+          }
         }
         if (p.svgPathEl) {
           const fillCol = !tel.isAirborne
@@ -501,6 +644,11 @@ export default function WorldMap({
               ? (isLightMap ? '#0891b2' : '#22d3ee')
               : (isLightMap ? '#0284c7' : '#38bdf8');
           p.svgPathEl.setAttribute('fill', fillCol);
+        }
+
+        if (followKey === p.key && mapRef.current && now - lastFollowPanMs > 550) {
+          lastFollowPanMs = now;
+          mapRef.current.panTo([lat, lng], { animate: true, duration: 0.45 });
         }
 
         if (shouldSyncPopups && p.marker.isPopupOpen()) {
@@ -524,29 +672,110 @@ export default function WorldMap({
     marker.openPopup();
   }, [focusAircraftKey]);
 
-  // Competitor routes
+  // Competitor routes + optional live AI traffic planes
   useEffect(() => {
-    const layer = layersRef.current.competitorRoutes;
-    layer.clearLayers();
-    if (!showCompetitorRoutes) return;
+    const routeLayer = layersRef.current.competitorRoutes;
+    const compPlaneLayer = layersRef.current.competitorPlanes;
+    routeLayer.clearLayers();
+    compPlaneLayer.clearLayers();
+    if (!showCompetitorRoutes && !showCompetitorTraffic) return;
 
-    competitors.filter(c => c.isActive).forEach(comp => {
-      comp.routes.forEach(routeCode => {
+    interface CompFlight {
+      points: [number, number][];
+      marker: L.Marker;
+      rotEl: HTMLElement | null;
+      phaseOffset: number;
+      cycleSpeed: number;
+    }
+
+    const compFlights: CompFlight[] = [];
+    const activeComps = competitors.filter(c => c.isActive);
+
+    activeComps.forEach((comp) => {
+      comp.routes.forEach((routeCode, idx) => {
         const [origCode, destCode] = routeCode.split('-');
         const origin = AIRPORTS_BY_IATA[origCode];
         const dest = AIRPORTS_BY_IATA[destCode];
         if (!origin || !dest) return;
 
-        const points = greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], 14);
-        L.polyline(points, {
-          color: comp.color,
-          weight: 1.4,
-          opacity: isLightMap ? 0.55 : 0.35,
-          dashArray: '4, 8',
-        }).addTo(layer);
+        const points = greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], 20);
+        if (showCompetitorRoutes) {
+          L.polyline(points, {
+            color: comp.color,
+            weight: 1.4,
+            opacity: isLightMap ? 0.55 : 0.35,
+            dashArray: '4, 8',
+          }).addTo(routeLayer);
+        }
+
+        // Sample deterministic live competitor traffic (cap ~6 flights per airline = <= 48 markers total)
+        if (showCompetitorTraffic && idx < 6) {
+          let hash = 0;
+          for (let i = 0; i < routeCode.length; i++) {
+            hash = (hash * 31 + routeCode.charCodeAt(i)) % 997;
+          }
+          const icon = L.divIcon({
+            className: 'comp-plane-icon',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+            html: `<div class="comp-rot" style="width:16px;height:16px;display:flex;align-items:center;justify-content:center;opacity:0.8;">
+              <svg width="13" height="13" viewBox="0 0 24 24" stroke="#ffffff" stroke-width="1.2">
+                <path fill="${comp.color}" d="M12 2L14.5 9.5L22 12L14.5 14L14.5 19.5L17.5 21.5L12 20L6.5 21.5L9.5 19.5L9.5 14L2 12L9.5 9.5Z"/>
+              </svg>
+            </div>`,
+          });
+          const marker = L.marker(points[0], { icon, interactive: true, zIndexOffset: 200 });
+          const flightNo = `${comp.iataCode}${100 + ((hash % 850) + idx)}`;
+          marker.bindTooltip(`${comp.name} · ${flightNo} (${origCode}↔${destCode})`, { direction: 'top', offset: [0, -8] });
+          compPlaneLayer.addLayer(marker);
+          compFlights.push({
+            points,
+            marker,
+            rotEl: null,
+            phaseOffset: (hash % 100) / 100,
+            cycleSpeed: 1 + (hash % 3) * 0.5,
+          });
+        }
       });
     });
-  }, [showCompetitorRoutes, competitors, isLightMap]);
+
+    if (compFlights.length === 0) return;
+
+    let frameId = 0;
+    const animateComp = () => {
+      const { isPaused: paused, isRunning: running, gameSpeed: speed } = simRef.current;
+      const dayFrac = sampleDayFraction(paused, running, speed, GAME_CONFIG.realSecondsPerGameDay);
+      for (const cf of compFlights) {
+        const raw = (dayFrac * cf.cycleSpeed + cf.phaseOffset) % 1;
+        const goingReturn = raw >= 0.5;
+        const progress = goingReturn ? (raw - 0.5) * 2 : raw * 2;
+        const totalPts = cf.points.length - 1;
+        const exactIdx = (goingReturn ? 1 - progress : progress) * totalPts;
+        const i0 = Math.max(0, Math.min(totalPts - 1, Math.floor(exactIdx)));
+        const frac = exactIdx - i0;
+        const p0 = cf.points[i0];
+        const p1 = cf.points[i0 + 1] ?? p0;
+
+        const lat = p0[0] + (p1[0] - p0[0]) * frac;
+        const lng = p0[1] + (p1[1] - p0[1]) * frac;
+        cf.marker.setLatLng([lat, lng]);
+
+        const fromP = goingReturn ? p1 : p0;
+        const toP = goingReturn ? p0 : p1;
+        const midLatRad = ((fromP[0] + toP[0]) * 0.5 * Math.PI) / 180;
+        const angleDeg = (Math.atan2((toP[1] - fromP[1]) * Math.cos(midLatRad), toP[0] - fromP[0]) * 180) / Math.PI;
+        if (!cf.rotEl) {
+          cf.rotEl = (cf.marker.getElement()?.querySelector('.comp-rot') as HTMLElement | null) ?? null;
+        }
+        if (cf.rotEl) {
+          cf.rotEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+        }
+      }
+      frameId = requestAnimationFrame(animateComp);
+    };
+    frameId = requestAnimationFrame(animateComp);
+    return () => cancelAnimationFrame(frameId);
+  }, [showCompetitorRoutes, showCompetitorTraffic, competitors, isLightMap]);
 
   return (
     <>

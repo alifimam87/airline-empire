@@ -15,6 +15,7 @@ import {
   Moon,
   Languages,
   UserCircle2,
+  Menu,
 } from 'lucide-react';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
@@ -32,6 +33,7 @@ interface TopBarProps {
   onToggleNotifications: () => void;
   onOpenSaveLoad: () => void;
   onNewGame: () => void;
+  onOpenMobileMenu?: () => void;
 }
 
 const SPEED_OPTIONS: { value: GameSpeed; label: string }[] = [
@@ -46,6 +48,7 @@ export default function TopBar({
   onToggleNotifications,
   onOpenSaveLoad,
   onNewGame,
+  onOpenMobileMenu,
 }: TopBarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -92,12 +95,29 @@ export default function TopBar({
     day: 'numeric',
   });
 
+  const compactDate = gameDate.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+
   return (
-    <header className="h-[60px] flex items-center px-5 gap-4 flex-shrink-0 bg-[#0d1529]/90 border-b border-[#1e293b] backdrop-blur-md relative z-20">
+    <header className="h-[56px] sm:h-[60px] flex items-center px-2.5 sm:px-5 gap-2 sm:gap-4 flex-shrink-0 bg-[#0d1529]/90 border-b border-[#1e293b] backdrop-blur-md relative z-20">
+      {/* MOBILE MENU BUTTON */}
+      {onOpenMobileMenu && (
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          className="lg:hidden flex items-center justify-center w-9 h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-slate-300 hover:text-white shrink-0"
+          aria-label="Open menu"
+        >
+          <Menu className="w-4 h-4" />
+        </button>
+      )}
+
       {/* LEFT: Fuel & Macro indicators */}
-      <div className="hidden lg:flex items-center gap-3 flex-shrink-0">
+      <div className="hidden xl:flex items-center gap-3 flex-shrink-0">
         <div>
-          <h2 className="text-[#e2e8f0] font-semibold text-sm leading-tight">{airline?.name}</h2>
+          <h2 className="text-[#e2e8f0] font-semibold text-sm leading-tight truncate max-w-[160px]">{airline?.name}</h2>
           <p className="text-[#64748b] text-xs">{stageLabel} · Lv.{playerLevel}/50</p>
         </div>
         <div className="h-5 w-px bg-[#1e293b]" />
@@ -114,20 +134,21 @@ export default function TopBar({
       </div>
 
       {/* CENTER: Date + Speed Controls */}
-      <div className="flex-1 flex items-center justify-center gap-4">
-        <div className="flex items-center gap-2">
+      <div className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-2 sm:gap-4">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <div
-            className="w-2 h-2 rounded-full"
+            className="w-2 h-2 rounded-full shrink-0"
             style={{
               background: isPaused ? '#f59e0b' : '#10b981',
               boxShadow: isPaused ? '0 0 6px #f59e0b' : '0 0 6px #10b981',
             }}
           />
-          <div className="flex flex-col">
-            <div className="flex items-center gap-2">
-              <span className="text-[#e2e8f0] text-sm font-medium tabular-nums">{formattedDate}</span>
+          <div className="flex flex-col min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <span className="text-[#e2e8f0] text-xs sm:text-sm font-medium tabular-nums hidden md:inline">{formattedDate}</span>
+              <span className="text-[#e2e8f0] text-xs font-medium tabular-nums md:hidden">{compactDate}</span>
               <span className="text-xs font-mono font-semibold text-sky-400 tabular-nums">{liveClock}</span>
-              <span className="text-[10px] font-mono text-[#64748b] tabular-nums" title={language === 'id' ? 'Durasi 1 hari game' : 'Real seconds per game day'}>
+              <span className="hidden sm:inline text-[10px] font-mono text-[#64748b] tabular-nums" title={language === 'id' ? 'Durasi 1 hari game' : 'Real seconds per game day'}>
                 {Math.max(1, Math.ceil(secondsPerDay - elapsedSec))}s
               </span>
             </div>
@@ -140,12 +161,12 @@ export default function TopBar({
           </div>
         </div>
 
-        <div className="h-5 w-px bg-[#1e293b]" />
+        <div className="h-5 w-px bg-[#1e293b] hidden sm:block" />
 
         <div className="flex items-center gap-1">
           <button
             onClick={togglePause}
-            className={`flex items-center justify-center w-8 h-8 rounded-lg border transition-all ${
+            className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg border transition-all ${
               isPaused
                 ? 'bg-[#f59e0b]/15 border-[#f59e0b]/50 text-[#f59e0b]'
                 : 'bg-[#1a2235] border-[#2d3f5e] text-[#94a3b8] hover:text-[#e2e8f0]'
@@ -158,7 +179,7 @@ export default function TopBar({
           <button
             onClick={stepDay}
             title="Advance 1 Day"
-            className="flex items-center justify-center w-8 h-8 rounded-lg border bg-[#1a2235] border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0]"
+            className="hidden sm:flex items-center justify-center w-8 h-8 rounded-lg border bg-[#1a2235] border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0]"
           >
             <SkipForward className="w-3.5 h-3.5" />
           </button>
@@ -168,7 +189,9 @@ export default function TopBar({
               key={opt.value}
               onClick={() => setSpeed(opt.value)}
               title={`${GAME_CONFIG.realSecondsPerGameDay / opt.value}s / ${language === 'id' ? 'hari' : 'day'}`}
-              className={`px-2.5 h-8 rounded-lg text-xs font-bold border transition-all ${
+              className={`px-1.5 sm:px-2.5 h-7 sm:h-8 rounded-lg text-[11px] sm:text-xs font-bold border transition-all ${
+                opt.value === 2 || opt.value === 4 ? 'hidden sm:inline-flex items-center justify-center' : ''
+              } ${
                 gameSpeed === opt.value && !isPaused
                   ? 'bg-[#3b82f6]/20 border-[#3b82f6]/60 text-[#3b82f6]'
                   : 'bg-[#1a2235] border-[#1e293b] text-[#64748b] hover:border-[#2d3f5e] hover:text-[#94a3b8]'
@@ -181,8 +204,8 @@ export default function TopBar({
       </div>
 
       {/* RIGHT: Cash + Notifications + Settings */}
-      <div className="flex items-center gap-3 justify-end flex-shrink-0">
-        <div className="text-right">
+      <div className="flex items-center gap-1.5 sm:gap-3 justify-end flex-shrink-0">
+        <div className="text-right hidden sm:block">
           <p className="text-[10px] text-[#64748b] uppercase tracking-wider leading-tight">
             {netProfit >= 0 ? t('profitable') : t('operatingLoss')}
           </p>
@@ -191,20 +214,20 @@ export default function TopBar({
           </p>
         </div>
 
-        <div className="h-5 w-px bg-[#1e293b]" />
+        <div className="h-5 w-px bg-[#1e293b] hidden sm:block" />
 
         {/* Account / Google Link button */}
         <button
           onClick={() => openAuthModal(user ? 'account' : 'login')}
           title={user ? `${user.name} (${user.email})` : t('signInRegister')}
-          className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0] text-xs font-medium max-w-[160px]"
+          className="flex items-center gap-1.5 px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0] text-xs font-medium max-w-[140px]"
         >
           {user?.avatarUrl ? (
             <img src={user.avatarUrl} alt={user.name} className="w-4 h-4 rounded-full object-cover shrink-0" />
           ) : (
             <UserCircle2 className={`w-4 h-4 shrink-0 ${user ? 'text-emerald-400' : 'text-blue-400'}`} />
           )}
-          <span className="truncate hidden lg:inline">
+          <span className="truncate hidden xl:inline">
             {user ? user.name.split(' ')[0] : t('signInRegister')}
           </span>
         </button>
@@ -213,7 +236,7 @@ export default function TopBar({
         <button
           onClick={toggleLanguage}
           title={language === 'id' ? 'Switch to English' : 'Ganti ke Bahasa Indonesia'}
-          className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0] text-xs font-bold font-mono"
+          className="hidden sm:flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0] text-xs font-bold font-mono"
         >
           <Languages className="w-3.5 h-3.5 text-cyan-400" />
           <span>{language.toUpperCase()}</span>
@@ -223,7 +246,7 @@ export default function TopBar({
         <button
           onClick={toggleTheme}
           title={theme === 'dark' ? t('lightMode') : t('darkMode')}
-          className="flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0] text-xs font-medium"
+          className="flex items-center gap-1.5 px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0] text-xs font-medium"
         >
           {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-blue-500" />}
           <span className="hidden xl:inline">{theme === 'dark' ? t('lightMode') : t('darkMode')}</span>
@@ -231,7 +254,7 @@ export default function TopBar({
 
         <button
           onClick={onToggleNotifications}
-          className="relative w-9 h-9 flex items-center justify-center rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0]"
+          className="relative w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0]"
         >
           <Bell className="w-4 h-4" />
           {unreadNotifications > 0 && (
@@ -244,13 +267,19 @@ export default function TopBar({
         <div className="relative">
           <button
             onClick={() => setSettingsOpen((p) => !p)}
-            className="w-9 h-9 flex items-center justify-center rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0]"
+            className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0]"
           >
             <Settings className="w-4 h-4" />
           </button>
 
           {settingsOpen && (
-            <div className="absolute top-11 right-0 w-48 rounded-xl border border-[#1e293b] bg-[#0d1529] shadow-2xl z-50 overflow-hidden">
+            <div className="absolute top-10 sm:top-11 right-0 w-48 rounded-xl border border-[#1e293b] bg-[#0d1529] shadow-2xl z-50 overflow-hidden">
+              <button
+                onClick={toggleLanguage}
+                className="sm:hidden w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#94a3b8] hover:bg-[#1a2235] hover:text-[#e2e8f0]"
+              >
+                <Languages className="w-4 h-4 text-cyan-400" /> Language: {language.toUpperCase()}
+              </button>
               <button
                 onClick={() => { onOpenSaveLoad(); setSettingsOpen(false); }}
                 className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-[#94a3b8] hover:bg-[#1a2235] hover:text-[#e2e8f0]"

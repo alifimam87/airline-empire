@@ -155,10 +155,21 @@ export function AirportScreen() {
                     <p className={cn('text-lg font-bold', congestionPct > 80 ? 'text-red-400' : 'text-amber-400')}>{congestionPct}%</p>
                   </div>
                   <div>
-                    <p className="text-slate-500">Handling Lvl</p>
+                    <p
+                      className="text-slate-500 cursor-help underline decoration-dotted decoration-slate-600"
+                      title="Level Ground Handling di Hub: L1 = biaya normal (100%), L2 = diskon -8% biaya handling keberangkatan, L3 = diskon -15% biaya handling keberangkatan."
+                    >
+                      Handling Lvl
+                    </p>
                     <p className="text-lg font-bold text-emerald-400">L{hub.groundHandlingLevel}/3</p>
+                    <p className="text-[10px] text-slate-500">
+                      {hub.groundHandlingLevel === 3 ? '-15% fee' : hub.groundHandlingLevel === 2 ? '-8% fee' : 'Biaya normal'}
+                    </p>
                   </div>
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Runway aktif: <b className="text-slate-300">{ap.runways} Runway</b> · Kapasitas ATC: <b className="text-sky-400">{ap.runways * 4} penerbangan/jam</b> (maks 4 terbang/mendarat per runway tiap jam).
+                </p>
 
                 <div className="flex flex-wrap gap-2 pt-2 border-t border-[#1e293b]">
                   <Button size="xs" variant="primary" onClick={() => startOpenRouteFrom(hub.iata)}>

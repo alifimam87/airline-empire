@@ -9,7 +9,8 @@ export class AircraftManager {
     ownership: 'owned' | 'leased',
     isUsed: boolean,
     currentDate: Date,
-    countryCode: string
+    countryCode: string,
+    preferredDepartureHour = 7
   ): Aircraft {
     const registration = this.generateRegistration(countryCode);
     const ageYears = isUsed ? Math.round((6 + Math.random() * 6) * 10) / 10 : 0;
@@ -64,6 +65,7 @@ export class AircraftManager {
       totalFuelCost: 0,
       routeId: null,
       assignedRouteId: null,
+      preferredDepartureHour: Math.max(0, Math.min(23.75, Math.round(preferredDepartureHour * 4) / 4)),
     };
   }
 

@@ -37,18 +37,23 @@ export class CompetitorAI {
       if (!comp.isActive) continue;
 
       const totalFleet = comp.fleet.reduce((s, f) => s + f.count, 0);
-      const baseRevPerRoute = 12_000_000 * economyIndex * (0.7 + comp.reputation / 200);
-      const revFromRoutes = comp.routes.length * baseRevPerRoute * (0.9 + Math.random() * 0.2);
+      const stageRevScale =
+        comp.stage === 'global' ? 3_600_000 :
+        comp.stage === 'international' ? 3_200_000 :
+        comp.stage === 'national' ? 2_600_000 : 2_000_000;
+      const baseNetworkRev = (comp.routes.length * 15_000_000 + totalFleet * stageRevScale) * economyIndex * (0.76 + comp.reputation / 280);
+      const revFromRoutes = baseNetworkRev * (0.93 + Math.random() * 0.14);
       const overlapCount = comp.routes.filter(rc =>
         playerRoutes.some(pr => `${pr.originIata}-${pr.destIata}` === rc || `${pr.destIata}-${pr.originIata}` === rc)
       ).length;
 
       // Competition lowers margins slightly
-      const competitionMarginDrag = 1 - overlapCount * 0.03;
-      comp.monthlyRevenue = Math.round(Math.max(5_000_000, revFromRoutes * competitionMarginDrag));
+      const competitionMarginDrag = Math.max(0.75, 1 - overlapCount * 0.025);
+      comp.monthlyRevenue = Math.round(Math.max(8_000_000, revFromRoutes * competitionMarginDrag));
 
-      const opCostFactor = (0.84 + (fuelDrag - 1) * 0.28 + (1 - comp.priceModifier) * 0.15);
-      comp.monthlyExpenses = Math.round(comp.monthlyRevenue * opCostFactor + totalFleet * 220_000);
+      const rawOpFactor = 0.82 + (fuelDrag - 1) * 0.22 + (1 - comp.priceModifier) * 0.14;
+      const opCostFactor = Math.max(0.74, Math.min(1.04, rawOpFactor));
+      comp.monthlyExpenses = Math.round(comp.monthlyRevenue * opCostFactor + totalFleet * 145_000);
 
       const monthlyNet = comp.monthlyRevenue - comp.monthlyExpenses;
       comp.cash += monthlyNet;
@@ -59,36 +64,46 @@ export class CompetitorAI {
       if (monthlyNet > 0 && comp.cash > 120_000_000 && actionRoll < actionThreshold) {
         // Choose an expansion action
         const subRoll = Math.random();
-        if (subRoll < 0.42 && airports.length > 0) {
-          // Open a new route from hub
-          const hubAirport = airports.find(a => a.iata === comp.hub);
+        if (subRoll < 0.45 && airports.length > 0) {
+          // Open a new realistic route from primary or secondary hub
+          const baseHubs = [comp.hub, ...(comp.secondaryHubs ?? [])];
+          const chosenHubCode = baseHubs[Math.floor(Math.random() * baseHubs.length)];
+          const hubAirport = airports.find(a => a.iata === chosenHubCode) ?? airports.find(a => a.iata === comp.hub);
           if (hubAirport) {
-            const candidates = airports.filter(a => {
-              if (a.iata === comp.hub) return false;
-              const codeA = `${comp.hub}-${a.iata}`;
-              const codeB = `${a.iata}-${comp.hub}`;
-              if (comp.routes.includes(codeA) || comp.routes.includes(codeB)) return false;
-              const dist = calculateDistance(hubAirport.lat, hubAirport.lng, a.lat, a.lng);
-              return dist > 400 && dist < 11000;
-            });
-            if (candidates.length > 0) {
-              const target = candidates[Math.floor(Math.random() * Math.min(6, candidates.length))];
-              const newRoute = `${comp.hub}-${target.iata}`;
-              comp.routes.push(newRoute);
-              comp.recentAction = `Opened new route ${newRoute}`;
+            const minDist = comp.stage === 'regional' ? 350 : 600;
+            const maxDist = comp.stage === 'regional' ? 4200 : 12500;
+            const candidates = airports
+              .filter(a => {
+                if (a.iata === hubAirport.iata || a.size === 'small') return false;
+                const codeA = `${hubAirport.iata}-${a.iata}`;
+                const codeB = `${a.iata}-${hubAirport.iata}`;
+                if (comp.routes.includes(codeA) || comp.routes.includes(codeB)) return false;
+                const dist = calculateDistance(hubAirport.lat, hubAirport.lng, a.lat, a.lng);
+                return dist > minDist && dist < maxDist;
+              })
+              .sort((a, b) => (b.maxCapacity ?? 0) - (a.maxCapacity ?? 0));
 
-              // Notify if competing directly with player
-              const competesWithPlayer = playerRoutes.some(
-                pr => (pr.originIata === comp.hub && pr.destIata === target.iata) ||
-                      (pr.destIata === comp.hub && pr.originIata === target.iata)
-              );
-              if (competesWithPlayer) {
-                notifications.push({
-                  type: 'warning',
-                  title: `Competitor Entered ${newRoute}`,
-                  message: `${comp.name} launched competing service on ${comp.hub} ↔ ${target.iata}.`,
-                  category: 'competitor',
-                });
+            if (candidates.length > 0) {
+              const poolSize = Math.min(45, candidates.length);
+              const target = candidates[Math.floor(Math.random() * poolSize)];
+              if (target) {
+                const newRoute = `${hubAirport.iata}-${target.iata}`;
+                comp.routes.push(newRoute);
+                comp.recentAction = `Opened new route ${newRoute}`;
+
+                // Notify if competing directly with player
+                const competesWithPlayer = playerRoutes.some(
+                  pr => (pr.originIata === hubAirport.iata && pr.destIata === target.iata) ||
+                        (pr.destIata === hubAirport.iata && pr.originIata === target.iata)
+                );
+                if (competesWithPlayer) {
+                  notifications.push({
+                    type: 'warning',
+                    title: `Competitor Entered ${newRoute}`,
+                    message: `${comp.name} launched competing service on ${hubAirport.iata} ↔ ${target.iata}.`,
+                    category: 'competitor',
+                  });
+                }
               }
             }
           }
@@ -127,8 +142,9 @@ export class CompetitorAI {
           }
         }
       } else if (monthlyNet < 0) {
-        // Defensive pruning
-        if (comp.routes.length > 3 && Math.random() < 0.35) {
+        // Defensive pruning while keeping core network intact
+        const minCoreRoutes = Math.max(5, Math.min(12, Math.floor(totalFleet / 6)));
+        if (comp.routes.length > minCoreRoutes && Math.random() < 0.25) {
           const removed = comp.routes.pop();
           comp.recentAction = `Suspended unprofitable route ${removed}`;
         }

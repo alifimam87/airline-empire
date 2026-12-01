@@ -7,6 +7,12 @@ import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { marketSimulator } from '../../engine/MarketSimulator';
 import { routeSimulator } from '../../engine/RouteSimulator';
+import {
+  formatHourHHMM,
+  getAirportRunwaySlotSummary,
+  getDepartureTimeOptions,
+  resolveRouteItinerary,
+} from '../../engine/FlightSchedule';
 import { getRouteLockReason } from '../../engine/LevelSystem';
 import { calculateDistance, formatCurrency, formatDuration, formatTicketPrice, USD_TO_IDR, cn } from '../../lib/utils';
 import { Modal } from '../ui/Modal';
@@ -25,9 +31,12 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
   const [step, setStep] = useState(0);
   const [originIata, setOriginIata] = useState(initialOriginIata || airline?.hubIata || '');
   const [destIata, setDestIata] = useState('');
+  const [allowOneWayToHub, setAllowOneWayToHub] = useState(false);
   const [selectedAircraftIds, setSelectedAircraftIds] = useState<string[]>([]);
   const [frequency, setFrequency] = useState(7);
   const [departureHour, setDepartureHour] = useState(7);
+  const [returnDepartureHour, setReturnDepartureHour] = useState<number | null>(null);
+  const [hasEditedDepHour, setHasEditedDepHour] = useState(false);
   const [prices, setPrices] = useState({ economy: 180, business: 540, first: 1050 });
   const [searchOrigin, setSearchOrigin] = useState('');
   const [searchDest, setSearchDest] = useState('');
@@ -38,9 +47,23 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
       setOriginIata(orig);
       setStep(orig ? 1 : 0);
       setDestIata('');
+      setAllowOneWayToHub(false);
       setSelectedAircraftIds([]);
+      setReturnDepartureHour(null);
+      setHasEditedDepHour(false);
     }
   }, [isOpen, initialOriginIata, airline?.hubIata]);
+
+  const hubIatas = useMemo(() => hubs.map(h => h.iata), [hubs]);
+  const destIsHub = !!destIata && hubIatas.includes(destIata);
+
+  const itinerary = useMemo(() => {
+    if (!originIata || !destIata) return null;
+    return resolveRouteItinerary([originIata, destIata], hubIatas, {
+      allowOneWayToHub,
+      autoCompleteNonHub: true,
+    });
+  }, [originIata, destIata, hubIatas, allowOneWayToHub]);
 
   const originAirport = AIRPORTS_BY_IATA[originIata];
   const destAirport = AIRPORTS_BY_IATA[destIata];
@@ -62,17 +85,32 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
 
   const availableFleet = fleet.filter(a => !a.assignedRouteId && a.status !== 'grounded' && a.status !== 'maintenance');
   const selectedAircraftList = fleet.filter(a => selectedAircraftIds.includes(a.id));
+  const firstSelectedPrefHour = selectedAircraftList[0]?.preferredDepartureHour ?? 7;
+
+  // Automatically pick aircraft preferred time (default 07:00) or next open runway slot
+  useEffect(() => {
+    if (!originIata || hasEditedDepHour) return;
+    const slotInfo = getAirportRunwaySlotSummary(originIata, firstSelectedPrefHour, routes, fleet, AIRPORTS_BY_IATA);
+    setDepartureHour(slotInfo.nextSuggestedHour);
+  }, [originIata, firstSelectedPrefHour, routes, fleet, hasEditedDepHour]);
+
+  const runwaySlotInfo = useMemo(() => {
+    if (!originIata) return null;
+    return getAirportRunwaySlotSummary(originIata, departureHour, routes, fleet, AIRPORTS_BY_IATA);
+  }, [originIata, departureHour, routes, fleet]);
 
   const toggleAircraft = (id: string) => {
     setSelectedAircraftIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
   };
 
   const projection = useMemo(() => {
-    if (!originAirport || !destAirport || selectedAircraftList.length === 0) return null;
+    if (!originAirport || !destAirport) return null;
+    const simFleet = selectedAircraftList.length > 0 ? selectedAircraftList : (fleet.slice(0, 1));
+    if (simFleet.length === 0) return null;
     return routeSimulator.projectRouteMonthly(
       originAirport,
       destAirport,
-      selectedAircraftList,
+      simFleet,
       frequency,
       prices,
       fuelPrice,
@@ -81,9 +119,11 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
       competitors,
       hubs,
       routes,
-      new Date(gameDate)
+      new Date(gameDate),
+      itinerary?.resolvedWaypoints,
+      itinerary?.isOneWay
     );
-  }, [originAirport, destAirport, selectedAircraftList, frequency, prices, fuelPrice, economyIndex, airline, competitors, hubs, routes, gameDate]);
+  }, [originAirport, destAirport, selectedAircraftList, fleet, frequency, prices, fuelPrice, economyIndex, airline, competitors, hubs, routes, gameDate, itinerary]);
 
   const filteredOrigin = useMemo(() => searchAirports(searchOrigin, 80), [searchOrigin]);
   const filteredDest = useMemo(() => searchAirports(searchDest, 80, originIata), [searchDest, originIata]);
@@ -98,13 +138,16 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
   const routeLock = getRouteLockReason(originAirport, destAirport, distanceKm, allCargo, playerLevel, isSandboxMode);
 
   const handleConfirm = () => {
-    if (!originIata || !destIata || selectedAircraftIds.length === 0 || isDuplicateRoute || hasOutOfRange || routeLock.locked) return;
-    if (projection?.viabilityError) return;
+    if (!originIata || !destIata || isDuplicateRoute || hasOutOfRange || routeLock.locked) return;
+    if (selectedAircraftList.length > 0 && projection?.viabilityError) return;
     const ok = openRoute(originIata, destIata, {
       aircraftIds: selectedAircraftIds,
       frequencyPerWeek: frequency,
       departureHour,
+      returnDepartureHour,
       prices,
+      waypoints: itinerary?.resolvedWaypoints,
+      isOneWay: itinerary?.isOneWay,
     });
     if (ok) onClose();
   };
@@ -127,7 +170,7 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
               onClick={() => setStep(s => s + 1)}
               disabled={
                 (step === 0 && !originIata) ||
-                (step === 1 && (!destIata || selectedAircraftIds.length === 0 || isDuplicateRoute || hasOutOfRange || routeLock.locked))
+                (step === 1 && (!destIata || isDuplicateRoute || hasOutOfRange || routeLock.locked))
               }
             >
               Continue →
@@ -135,10 +178,10 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
           ) : (
             <Button
               variant="success"
-              disabled={!originIata || !destIata || selectedAircraftIds.length === 0 || !!projection?.viabilityError || isDuplicateRoute || routeLock.locked}
+              disabled={!originIata || !destIata || (selectedAircraftList.length > 0 && !!projection?.viabilityError) || isDuplicateRoute || routeLock.locked}
               onClick={handleConfirm}
             >
-              <Plane size={14} /> Launch Route ({selectedAircraftIds.length} aircraft)
+              <Plane size={14} /> {selectedAircraftIds.length > 0 ? `Launch Route (${selectedAircraftIds.length} aircraft)` : 'Save Route (Assign in Fleet)'}
             </Button>
           )}
         </>
@@ -215,6 +258,33 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
               })}
             </div>
           </div>
+
+          {destIata && itinerary && (
+            <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-xl p-3 text-xs space-y-2">
+              {destIsHub ? (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAllowOneWayToHub(false)}
+                    className={cn('flex-1 py-1.5 rounded border text-center', !allowOneWayToHub ? 'bg-blue-600/20 border-blue-500 text-sky-300 font-semibold' : 'bg-[#111827] border-[#1e293b] text-slate-400')}
+                  >
+                    PP ({originIata} → {destIata} → {originIata})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllowOneWayToHub(true)}
+                    className={cn('flex-1 py-1.5 rounded border text-center', allowOneWayToHub ? 'bg-cyan-600/20 border-cyan-500 text-cyan-300 font-semibold' : 'bg-[#111827] border-[#1e293b] text-slate-400')}
+                  >
+                    1 Arah ke Hub ({originIata} → {destIata})
+                  </button>
+                </div>
+              ) : (
+                <p className="text-slate-400">
+                  ⓘ <b className="text-slate-200">{destIata}</b> bukan Hub — otomatis PP (<span className="font-mono text-sky-400">{itinerary.resolvedWaypoints.join(' → ')}</span>). Multi-leg dapat dirangkai per pesawat di menu <b className="text-slate-200">Fleet / Armada</b>.
+                </p>
+              )}
+            </div>
+          )}
 
           {distanceKm > 0 && (
             <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg p-3 text-xs flex justify-between text-slate-400">
@@ -322,19 +392,55 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
             <div className="flex justify-between text-xs text-slate-500 mt-1"><span>1x/wk</span><span>Daily (7x = 1x PP/day)</span><span>4x/day (28x)</span></div>
           </div>
 
-          <div className="flex items-center justify-between bg-[#0a0f1e] border border-[#1e293b] rounded-xl px-4 py-2.5">
-            <span className="text-xs text-slate-400">First Outbound Departure (PP Wave)</span>
-            <select
-              value={departureHour}
-              onChange={(e) => setDepartureHour(Number(e.target.value))}
-              className="bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1 text-xs font-mono text-sky-400"
-            >
-              {Array.from({ length: 24 }, (_, h) => (
-                <option key={h} value={h}>
-                  {String(h).padStart(2, '0')}:00
-                </option>
-              ))}
-            </select>
+          <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-xl px-4 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-xs text-slate-300 font-medium block">First Outbound Departure (PP Wave)</span>
+                {runwaySlotInfo && (
+                  <span className={cn('text-[11px]', runwaySlotInfo.isFull ? 'text-amber-400' : 'text-slate-500')}>
+                    {originIata} · {runwaySlotInfo.runways} Runway ({runwaySlotInfo.hourlyCapacity}/jam) · Jam {String(Math.floor(departureHour)).padStart(2, '0')}:00: {runwaySlotInfo.usedInHour}/{runwaySlotInfo.hourlyCapacity} gerak
+                    {runwaySlotInfo.isFull
+                      ? ` (penuh — otomatis antre ke ${formatHourHHMM(runwaySlotInfo.nextSuggestedHour).time})`
+                      : ''}
+                  </span>
+                )}
+              </div>
+              <select
+                value={departureHour}
+                onChange={(e) => {
+                  setHasEditedDepHour(true);
+                  setDepartureHour(Number(e.target.value));
+                }}
+                className="bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1 text-xs font-mono text-sky-400"
+              >
+                {getDepartureTimeOptions(departureHour).map(opt => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!itinerary?.isOneWay && (
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e293b]">
+                <div>
+                  <span className="text-xs text-slate-300 font-medium block">Jam Pulang / Turnaround</span>
+                  <span className="text-[11px] text-slate-500">Pilih &quot;Otomatis&quot; atau tentukan jam balik (mis. 17:00)</span>
+                </div>
+                <select
+                  value={returnDepartureHour === null ? 'auto' : String(returnDepartureHour)}
+                  onChange={(e) => setReturnDepartureHour(e.target.value === 'auto' ? null : Number(e.target.value))}
+                  className="bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1 text-xs font-mono text-cyan-400"
+                >
+                  <option value="auto">Auto (Tercepat)</option>
+                  {getDepartureTimeOptions(returnDepartureHour ?? undefined).map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {(['economy', 'business', 'first'] as const).map(cls => {
@@ -391,55 +497,71 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
       )}
 
       {/* Step 3: Financial Feasibility Preview */}
-      {step === 3 && projection && (
+      {step === 3 && (
         <div className="space-y-4">
-          <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-xl p-4 space-y-2 text-sm">
-            {[
-              { label: 'City Pair', value: `${originAirport?.city} (${originIata}) ↔ ${destAirport?.city} (${destIata})` },
-              { label: 'Distance & Duration', value: `${projection.distanceKm.toLocaleString()} km · ${formatDuration(projection.flightDurationHours)}` },
-              { label: 'Assigned Fleet', value: `${selectedAircraftList.length}× aircraft (${projection.totalSeatsOffered.toLocaleString()} seats/wave)` },
-              { label: 'Economy Ticket', value: `${formatTicketPrice(prices.economy, ticketCurrency)} (${ticketCurrency === 'IDR' ? `$${prices.economy}` : formatTicketPrice(prices.economy, 'IDR')})` },
-              { label: 'Daily Market Demand', value: `${projection.dailyDemand.toLocaleString()} passengers/day` },
-              { label: 'Competition', value: `${projection.competitionCount} rival airline(s)` },
-              { label: 'Est. Load Factor (Break-even)', value: `${Math.round(projection.estimatedLoadFactor * 100)}% (BE: ${Math.round(projection.breakEvenLoadFactor * 100)}%)` },
-            ].map(r => (
-              <div key={r.label} className="flex justify-between py-1 border-b border-[#1e293b] last:border-0">
-                <span className="text-slate-500">{r.label}</span>
-                <span className="text-slate-200 font-semibold text-right">{r.value}</span>
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-blue-900/20 border border-blue-700/30 rounded-lg p-3 text-center">
-              <p className="text-xs text-slate-500 mb-1">Est. Revenue/mo</p>
-              <p className="text-blue-400 font-bold font-mono text-sm">{formatCurrency(projection.estimatedMonthlyRevenue, 'USD', true)}</p>
-            </div>
-            <div className="bg-red-900/20 border border-red-700/30 rounded-lg p-3 text-center">
-              <p className="text-xs text-slate-500 mb-1">Est. Costs/mo</p>
-              <p className="text-red-400 font-bold font-mono text-sm">{formatCurrency(projection.estimatedMonthlyExpenses, 'USD', true)}</p>
-            </div>
-            <div className={cn('rounded-lg p-3 text-center border', projection.estimatedMonthlyProfit >= 0 ? 'bg-emerald-900/20 border-emerald-700/30' : 'bg-red-900/20 border-red-700/30')}>
-              <p className="text-xs text-slate-500 mb-1">Est. Profit/mo</p>
-              <p className={cn('font-bold font-mono text-sm', projection.estimatedMonthlyProfit >= 0 ? 'text-emerald-400' : 'text-red-400')}>
-                {projection.estimatedMonthlyProfit >= 0 ? '+' : ''}{formatCurrency(projection.estimatedMonthlyProfit, 'USD', true)}
+          {!projection && (
+            <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-xl p-4 text-xs text-slate-400 space-y-1.5">
+              <p className="text-slate-200 font-semibold">
+                {originAirport?.city} ({originIata}) {itinerary?.isOneWay ? '→' : '↔'} {destAirport?.city} ({destIata})
               </p>
+              <p>Rute akan dibuat tanpa pesawat terpasang dulu (`suspended`). Anda bisa menugaskan pesawat atau merangkai rotasi multi-leg melalui menu <b>Fleet / Armada → Detail Pesawat → Route &amp; Rotasi</b>.</p>
             </div>
-          </div>
+          )}
+          {projection && (
+            <>
+              <div className="bg-[#0a0f1e] border border-[#1e293b] rounded-xl p-4 space-y-2 text-sm">
+                {[
+                  { label: 'Route', value: itinerary ? itinerary.resolvedWaypoints.join(' → ') : `${originIata} ↔ ${destIata}` },
+                  { label: 'Distance & Duration', value: `${projection.distanceKm.toLocaleString()} km · ${formatDuration(projection.flightDurationHours)}` },
+                  { label: 'Assigned Fleet', value: selectedAircraftList.length > 0 ? `${selectedAircraftList.length}× aircraft (${projection.totalSeatsOffered.toLocaleString()} seats/wave)` : 'Pending assignment (Assign in Fleet)' },
+                  { label: 'Economy Ticket', value: `${formatTicketPrice(prices.economy, ticketCurrency)} (${ticketCurrency === 'IDR' ? `$${prices.economy}` : formatTicketPrice(prices.economy, 'IDR')})` },
+                  { label: 'Daily Market Demand', value: `${projection.dailyDemand.toLocaleString()} passengers/day` },
+                  { label: 'Competition', value: `${projection.competitionCount} rival airline(s)` },
+                  { label: 'Est. Load Factor (Break-even)', value: `${Math.round(projection.estimatedLoadFactor * 100)}% (BE: ${Math.round(projection.breakEvenLoadFactor * 100)}%)` },
+                ].map(r => (
+                  <div key={r.label} className="flex justify-between py-1 border-b border-[#1e293b] last:border-0">
+                    <span className="text-slate-500">{r.label}</span>
+                    <span className="text-slate-200 font-semibold text-right">{r.value}</span>
+                  </div>
+                ))}
+              </div>
 
-          <div className={cn(
-            'rounded-lg p-3 text-xs flex items-center gap-2 border',
-            projection.estimatedMonthlyProfit >= 0
-              ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-300'
-              : 'bg-amber-950/30 border-amber-800/40 text-amber-300'
-          )}>
-            {projection.estimatedMonthlyProfit >= 0 ? <CheckCircle size={14} /> : <AlertTriangle size={14} />}
-            <span>
-              {projection.estimatedMonthlyProfit >= 0
-                ? 'Feasibility Check Passed: Route is projected to be profitable.'
-                : 'Caution: Capacity may exceed demand or fares are too low. Consider fewer aircraft or higher ticket prices.'}
-            </span>
-          </div>
+              {selectedAircraftList.length > 0 && (
+                <>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="bg-blue-900/20 border border-blue-700/30 rounded-lg p-3 text-center">
+                      <p className="text-xs text-slate-500 mb-1">Est. Revenue/mo</p>
+                      <p className="text-blue-400 font-bold font-mono text-sm">{formatCurrency(projection.estimatedMonthlyRevenue, 'USD', true)}</p>
+                    </div>
+                    <div className="bg-red-900/20 border border-red-700/30 rounded-lg p-3 text-center">
+                      <p className="text-xs text-slate-500 mb-1">Est. Costs/mo</p>
+                      <p className="text-red-400 font-bold font-mono text-sm">{formatCurrency(projection.estimatedMonthlyExpenses, 'USD', true)}</p>
+                    </div>
+                    <div className={cn('rounded-lg p-3 text-center border', projection.estimatedMonthlyProfit >= 0 ? 'bg-emerald-900/20 border-emerald-700/30' : 'bg-red-900/20 border-red-700/30')}>
+                      <p className="text-xs text-slate-500 mb-1">Est. Profit/mo</p>
+                      <p className={cn('font-bold font-mono text-sm', projection.estimatedMonthlyProfit >= 0 ? 'text-emerald-400' : 'text-red-400')}>
+                        {projection.estimatedMonthlyProfit >= 0 ? '+' : ''}{formatCurrency(projection.estimatedMonthlyProfit, 'USD', true)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className={cn(
+                    'rounded-lg p-3 text-xs flex items-center gap-2 border',
+                    projection.estimatedMonthlyProfit >= 0
+                      ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-300'
+                      : 'bg-amber-950/30 border-amber-800/40 text-amber-300'
+                  )}>
+                    {projection.estimatedMonthlyProfit >= 0 ? <CheckCircle size={14} /> : <AlertTriangle size={14} />}
+                    <span>
+                      {projection.estimatedMonthlyProfit >= 0
+                        ? 'Feasibility Check Passed: Route is projected to be profitable.'
+                        : 'Caution: Capacity may exceed demand or fares are too low. Consider fewer aircraft or higher ticket prices.'}
+                    </span>
+                  </div>
+                </>
+              )}
+            </>
+          )}
         </div>
       )}
     </Modal>

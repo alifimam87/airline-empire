@@ -1,10 +1,11 @@
 'use client';
 // src/components/fleet/PurchaseAircraftModal.tsx
 import { useState, useMemo } from 'react';
-import { Plane, AlertTriangle, Check, Minus, Plus, Lock } from 'lucide-react';
+import { Plane, AlertTriangle, Check, Minus, Plus, Lock, Clock } from 'lucide-react';
 import { AIRCRAFT_MODELS } from '../../data/aircraft';
 import { useGameStore } from '../../store/gameStore';
 import { getRequiredLevelForAircraftCategory, isAircraftCategoryUnlocked } from '../../engine/LevelSystem';
+import { getDepartureTimeOptions } from '../../engine/FlightSchedule';
 import { formatCurrency, cn } from '../../lib/utils';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -22,6 +23,7 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
   const [ownership, setOwnership] = useState<'owned' | 'leased'>('leased');
   const [isUsed, setIsUsed] = useState(false);
   const [quantity, setQuantity] = useState(1);
+  const [preferredDepartureHour, setPreferredDepartureHour] = useState(7);
 
   const filtered = useMemo(() => {
     const list = category === 'all'
@@ -55,7 +57,7 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
 
   const handleConfirm = () => {
     if (!canConfirm) return;
-    const ok = purchaseAircraft(selected.id, ownership, isUsed, quantity);
+    const ok = purchaseAircraft(selected.id, ownership, isUsed, quantity, preferredDepartureHour);
     if (ok) onClose();
   };
 
@@ -280,6 +282,25 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Default Departure Time */}
+          <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-3 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                <Clock size={12} className="text-sky-400" /> Jam Terbang Default
+              </p>
+              <p className="text-[11px] text-slate-500">Default 07:00 — otomatis terpakai saat membuka rute.</p>
+            </div>
+            <select
+              value={preferredDepartureHour}
+              onChange={(e) => setPreferredDepartureHour(Number(e.target.value))}
+              className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs font-mono text-sky-400 focus:outline-none focus:border-blue-500"
+            >
+              {getDepartureTimeOptions(preferredDepartureHour).map(opt => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
           </div>
 
           {/* Cash summary */}

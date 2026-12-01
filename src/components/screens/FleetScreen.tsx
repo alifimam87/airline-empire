@@ -75,18 +75,18 @@ export function FleetScreen() {
   ];
 
   return (
-    <div className="flex h-full bg-[#0a0f1e] text-white overflow-hidden">
-      <div className="flex-1 flex flex-col overflow-hidden">
+    <div className="flex h-full bg-[#0a0f1e] text-white overflow-hidden relative">
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="border-b border-[#1e293b] px-6 py-4 flex items-center justify-between flex-shrink-0">
+        <div className="border-b border-[#1e293b] px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-3">
-            <Plane className="text-sky-400" size={24} />
+            <Plane className="text-sky-400 shrink-0" size={24} />
             <div>
               <h1 className="text-xl font-bold">{t('fleetTitle')}</h1>
               <p className="text-xs text-slate-400 mt-0.5">{t('fleetSubtitle')}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setAutoMaintenance(!autoMaintenance)}
               title="Toggle Automatic Maintenance when cash is sufficient"

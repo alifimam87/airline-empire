@@ -202,8 +202,9 @@ export function FinanceScreen() {
                   <YAxis tick={{ fill: '#475569', fontSize: 11 }} axisLine={false} tickLine={false}
                     tickFormatter={(v) => formatCurrency(v, 'USD', true)} width={65} />
                   <RTooltip
-                    contentStyle={{ backgroundColor: '#0d1529', border: '1px solid #1e293b', borderRadius: '8px', fontSize: '12px' }}
-                    labelStyle={{ color: '#94a3b8' }}
+                    contentStyle={{ backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '8px', fontSize: '12px', color: 'var(--text-primary)' }}
+                    itemStyle={{ color: 'var(--text-primary)' }}
+                    labelStyle={{ color: 'var(--text-secondary)' }}
                     formatter={(v: any) => formatCurrency(v, 'USD', true)}
                   />
                   <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '12px' }} formatter={(v) => <span style={{ color: '#94a3b8' }}>{v}</span>} />
@@ -305,7 +306,8 @@ export function FinanceScreen() {
                       ))}
                     </Pie>
                     <RTooltip
-                      contentStyle={{ backgroundColor: '#0d1529', border: '1px solid #1e293b', borderRadius: '8px', fontSize: '12px' }}
+                      contentStyle={{ backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: '8px', fontSize: '12px', color: 'var(--text-primary)' }}
+                      itemStyle={{ color: 'var(--text-primary)' }}
                       formatter={(v: any) => formatCurrency(v, 'USD', true)}
                     />
                   </RPieChart>

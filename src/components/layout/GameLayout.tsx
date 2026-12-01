@@ -1,5 +1,6 @@
 'use client';
 // src/components/layout/GameLayout.tsx
+import { useState } from 'react';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import NotificationPanel from './NotificationPanel';
@@ -24,6 +25,7 @@ export default function GameLayout() {
   // Keep simulation loop active across all screens (single ticker owner)
   useSimulation(true);
   const { t } = useTranslation();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const currentView = useUIStore((s) => s.currentView);
   const setView = useUIStore((s) => s.setView);
@@ -57,19 +59,25 @@ export default function GameLayout() {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#0a0f1e] aviation-grid">
-      <Sidebar activeScreen={currentView} onNavigate={setView} />
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#0a0f1e] aviation-grid">
+      <Sidebar
+        activeScreen={currentView}
+        onNavigate={setView}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+      />
 
-      <div className="flex flex-col flex-1 overflow-hidden">
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         <TopBar
           unreadNotifications={unreadCount}
           onToggleNotifications={() => setNotifOpen(!notifOpen)}
           onOpenSaveLoad={() => openModal('saveLoad')}
           onNewGame={resetGame}
+          onOpenMobileMenu={() => setMobileSidebarOpen(true)}
         />
 
         {isBankrupt && (
-          <div className="bg-red-950/90 border-b border-red-700 px-6 py-3 flex items-center justify-between text-sm">
+          <div className="bg-red-950/90 border-b border-red-700 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-sm">
             <span className="text-red-200 font-semibold">
               {t('bankruptcyBanner')}
             </span>
@@ -79,7 +87,7 @@ export default function GameLayout() {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto relative">
+        <main className="flex-1 min-w-0 overflow-y-auto relative">
           {renderScreen()}
         </main>
       </div>

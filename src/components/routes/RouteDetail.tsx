@@ -7,9 +7,9 @@ import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { AIRPORTS_BY_IATA } from '../../data/airports';
 import { GAME_CONFIG } from '../../data/gameConfig';
-import { formatCurrency, formatDuration, formatTicketPrice, cn } from '../../lib/utils';
+import { formatCurrency, formatDuration, formatTicketPrice, calculateDistance, getCountryFlag, cn } from '../../lib/utils';
 import { sampleDayFraction } from '../../lib/simClock';
-import { formatHourHHMM, generateRouteSchedule } from '../../engine/FlightSchedule';
+import { formatHourHHMM, getDepartureTimeOptions, getEffectiveRouteLegs, getEffectiveRouteWaypoints, resolveRunwaySchedules, generateRouteSchedule } from '../../engine/FlightSchedule';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import PricingPanel from './PricingPanel';
@@ -29,6 +29,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
   const [selectedCabinModelId, setSelectedCabinModelId] = useState<string>('');
   const {
     fleet,
+    routes,
     competitors,
     gameDate,
     isPaused,
@@ -38,6 +39,8 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
     unassignAircraft,
     updateFlightFrequency,
     updateDepartureHour,
+    updateReturnDepartureHour,
+    updateFlightNumberTime,
     updateRouteModelCabinConfig,
     suspendRoute,
     resumeRoute,
@@ -79,30 +82,46 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
   );
 
   const dayOfWeek = new Date(gameDate).getDay();
-  const dailySchedule = generateRouteSchedule(route, assignedAircraftList, dayOfWeek, true);
+  const resolvedMap = resolveRunwaySchedules(routes, fleet, AIRPORTS_BY_IATA, dayOfWeek, true);
+  const dailySchedule = resolvedMap.get(route.id) ?? generateRouteSchedule(route, assignedAircraftList, dayOfWeek, true);
   const dayNames = isId ? DAY_NAMES_ID : DAY_NAMES_EN;
   const operatingDaysLabel = dailySchedule.operatingDaysIndices.length === 7
     ? (isId ? 'Setiap Hari (Sen–Min)' : 'Daily (Mon–Sun)')
     : dailySchedule.operatingDaysIndices.map(d => dayNames[d]).join(', ');
 
+  const effectiveWaypoints = getEffectiveRouteWaypoints(route, assignedAircraftList);
+  const effectiveLegs = getEffectiveRouteLegs(route, assignedAircraftList);
+
   return (
-    <aside className="w-[460px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden">
-      {/* Header */}
-      <div className="px-5 py-4 border-b border-[#1e293b] flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-base font-bold text-sky-400">{route.flightNumber}</span>
-            <span className="text-white font-bold">{route.originIata} ↔ {route.destIata}</span>
-            <Badge variant={route.status === 'active' ? 'active' : 'warning'} dot>{route.status}</Badge>
+    <>
+      <div
+        className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-30 xl:hidden"
+        onClick={onClose}
+      />
+      <aside className="fixed inset-y-0 right-0 z-40 w-full sm:w-[440px] xl:static xl:w-[440px] 2xl:w-[480px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden shadow-2xl xl:shadow-none">
+        {/* Header */}
+        <div className="px-4 sm:px-5 py-4 border-b border-[#1e293b] flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-mono text-base font-bold text-sky-400">{route.flightNumber}</span>
+              <span className="text-white font-bold inline-flex items-center gap-1 flex-wrap font-mono text-sm">
+                {effectiveWaypoints.map((code, idx) => (
+                  <span key={`${code}-${idx}`} className="inline-flex items-center gap-1">
+                    {idx > 0 && <ArrowRight className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                    <span>{code}</span>
+                  </span>
+                ))}
+              </span>
+              <Badge variant={route.status === 'active' ? 'active' : 'warning'} dot>{route.status}</Badge>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {origin?.city} to {dest?.city} · {Math.round(route.distanceKm).toLocaleString()} km ({formatDuration(route.flightDurationHours)})
+            </p>
           </div>
-          <p className="text-xs text-slate-400 mt-0.5">
-            {origin?.city} to {dest?.city} · {Math.round(route.distanceKm).toLocaleString()} km ({formatDuration(route.flightDurationHours)})
-          </p>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1a2235] shrink-0">
+            <X size={16} />
+          </button>
         </div>
-        <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1a2235]">
-          <X size={16} />
-        </button>
-      </div>
 
       {/* Tabs */}
       <div className="px-3 pt-3 border-b border-[#1e293b] flex gap-0.5 overflow-x-auto">
@@ -148,6 +167,38 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
               <div className="bg-[#111827] border border-[#1e293b] rounded-lg p-3">
                 <p className="text-slate-500">Economy Fare</p>
                 <p className="text-slate-100 font-mono font-bold text-base mt-0.5">{formatTicketPrice(route.prices.economy, ticketCurrency)}</p>
+              </div>
+            </div>
+
+            <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-4 text-xs space-y-2.5">
+              <p className="font-semibold text-slate-300">
+                {isId ? `Segmen Rute (${effectiveLegs.length} Leg)` : `Route Segments (${effectiveLegs.length} Legs)`}
+              </p>
+              <div className="space-y-1.5">
+                {effectiveLegs.map((leg) => {
+                  const fromAp = AIRPORTS_BY_IATA[leg.fromIata];
+                  const toAp = AIRPORTS_BY_IATA[leg.toIata];
+                  const segKm = fromAp && toAp ? Math.round(calculateDistance(fromAp.lat, fromAp.lng, toAp.lat, toAp.lng)) : Math.round(route.distanceKm);
+                  return (
+                    <div
+                      key={`detail-leg-${leg.legIndex}`}
+                      className="flex items-center justify-between gap-2 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[10px] font-mono text-slate-500">#{leg.legIndex + 1}</span>
+                        <span className="font-mono font-bold text-slate-100 inline-flex items-center gap-1.5">
+                          <span>{getCountryFlag(fromAp?.countryCode ?? '')} {leg.fromIata}</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                          <span>{getCountryFlag(toAp?.countryCode ?? '')} {leg.toIata}</span>
+                        </span>
+                        <span className="text-slate-400 truncate hidden sm:inline">
+                          ({fromAp?.city ?? leg.fromIata} → {toAp?.city ?? leg.toIata})
+                        </span>
+                      </div>
+                      <span className="font-mono text-slate-400 shrink-0">{segKm.toLocaleString()} km</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -242,21 +293,51 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
               </div>
 
               <div className="flex items-center justify-between text-xs gap-3 pt-1 border-t border-[#1e293b]">
-                <span className="text-slate-300 font-medium">
-                  {isId ? 'Jam Berangkat Pertama' : 'First Departure Hour'}
-                </span>
+                <div>
+                  <span className="text-slate-300 font-medium block">
+                    {isId ? 'Jam Berangkat Pertama' : 'First Departure Hour'}
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {route.originIata}: {origin?.runways ?? 1} Runway · Maks {(origin?.runways ?? 1) * 4} gerak/jam
+                  </span>
+                </div>
                 <select
                   value={route.departureHour ?? 7}
                   onChange={(e) => updateDepartureHour(route.id, Number(e.target.value))}
                   className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs font-mono text-sky-400"
                 >
-                  {Array.from({ length: 24 }, (_, h) => (
-                    <option key={h} value={h}>
-                      {String(h).padStart(2, '0')}:00
+                  {getDepartureTimeOptions(route.departureHour ?? 7).map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
                     </option>
                   ))}
                 </select>
               </div>
+
+              {!route.isOneWay && (
+                <div className="flex items-center justify-between text-xs gap-3 pt-1 border-t border-[#1e293b]">
+                  <div>
+                    <span className="text-slate-300 font-medium block">
+                      {isId ? 'Jam Pulang (Turnaround)' : 'Return Departure Hour'}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {isId ? 'Mis. berangkat 05:00, pulang 17:00' : 'Auto fastest or fixed return time'}
+                    </span>
+                  </div>
+                  <select
+                    value={route.returnDepartureHour == null ? 'auto' : String(route.returnDepartureHour)}
+                    onChange={(e) => updateReturnDepartureHour(route.id, e.target.value === 'auto' ? null : Number(e.target.value))}
+                    className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs font-mono text-cyan-400"
+                  >
+                    <option value="auto">{isId ? 'Auto (Tercepat)' : 'Auto (Fastest)'}</option>
+                    {getDepartureTimeOptions(route.returnDepartureHour ?? undefined).map(opt => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <Button
                 size="xs"
@@ -277,90 +358,116 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
               </p>
 
               {dailySchedule.roundTrips.map((trip) => {
-                const outDep = formatHourHHMM(trip.outbound.departHour);
-                const outArr = formatHourHHMM(trip.outbound.arriveHour);
-                const retDep = formatHourHHMM(trip.returnLeg.departHour);
-                const retArr = formatHourHHMM(trip.returnLeg.arriveHour);
-
+                const tripLegs = trip.legs?.length ? trip.legs : [trip.outbound, trip.returnLeg];
                 const isInWindow = (start: number, end: number) =>
                   (currentHour >= start && currentHour < end) ||
                   (currentHour + 24 >= start && currentHour + 24 < end);
 
-                const outLive = route.status === 'active' && isInWindow(trip.outbound.departHour, trip.outbound.arriveHour);
-                const retLive = route.status === 'active' && isInWindow(trip.returnLeg.departHour, trip.returnLeg.arriveHour);
-                const transitLive = route.status === 'active' && isInWindow(trip.outbound.arriveHour, trip.returnLeg.departHour);
+                const anyLive = route.status === 'active' && tripLegs.some(l => isInWindow(l.departHour, l.arriveHour));
 
                 return (
                   <div
                     key={`${trip.tripIndex}-${trip.aircraftId}`}
                     className={cn(
-                      'bg-[#111827] border rounded-xl p-3.5 text-xs space-y-2.5',
-                      (outLive || retLive) ? 'border-sky-500/70' : 'border-[#1e293b]'
+                      'bg-[#111827] border rounded-xl p-3.5 text-xs space-y-2',
+                      anyLive ? 'border-sky-500/70' : 'border-[#1e293b]'
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-mono font-bold">
-                          PP #{trip.tripIndex}
+                          #{trip.tripIndex} ({tripLegs.length} leg)
                         </span>
                         <span className="font-mono text-slate-200 font-semibold truncate">
                           {trip.aircraftReg}
                         </span>
                         <span className="text-slate-500 truncate">{trip.aircraftModel}</span>
                       </div>
-                      {(outLive || retLive) && (
+                      {anyLive && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-900/40 border border-emerald-600/50 text-emerald-300 shrink-0">
                           ● {isId ? 'TERBANG' : 'IN FLIGHT'}
                         </span>
                       )}
-                      {transitLive && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-900/30 border border-amber-700/50 text-amber-300 shrink-0">
-                          TRANSIT
-                        </span>
-                      )}
                     </div>
 
-                    {/* Outbound */}
-                    <div className={cn(
-                      'flex items-center justify-between rounded-lg px-3 py-2 border',
-                      outLive ? 'bg-sky-900/25 border-sky-600/50' : 'bg-[#0a0f1e] border-[#1e293b]'
-                    )}>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase text-blue-400 w-14">
-                          {isId ? 'Pergi' : 'Outbound'}
-                        </span>
-                        <span className="font-mono text-slate-300">{trip.outbound.flightNumber}</span>
-                        <span className="font-mono font-bold text-white flex items-center gap-1">
-                          {trip.outbound.fromIata} <ArrowRight size={11} className="text-blue-400" /> {trip.outbound.toIata}
-                        </span>
-                      </div>
-                      <span className="font-mono text-slate-200">
-                        {outDep.time}{outDep.nextDay ? '+1' : ''} → {outArr.time}{outArr.nextDay ? '+1' : ''}
-                      </span>
-                    </div>
+                    {tripLegs.map((leg, lIdx) => {
+                      const dep = formatHourHHMM(leg.departHour);
+                      const arr = formatHourHHMM(leg.arriveHour);
+                      const legLive = route.status === 'active' && isInWindow(leg.departHour, leg.arriveHour);
+                      const isReturnLeg = leg.direction === 'return';
+                      const nextLeg = tripLegs[lIdx + 1];
+                      const nextTransitLive = nextLeg && route.status === 'active' && isInWindow(leg.arriveHour, nextLeg.departHour);
 
-                    <div className="text-center text-[10px] text-slate-500">
-                      Turnaround {Math.round(trip.turnaroundHours * 60)} min @ {trip.outbound.toIata}
-                    </div>
-
-                    {/* Return */}
-                    <div className={cn(
-                      'flex items-center justify-between rounded-lg px-3 py-2 border',
-                      retLive ? 'bg-cyan-900/25 border-cyan-600/50' : 'bg-[#0a0f1e] border-[#1e293b]'
-                    )}>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-bold uppercase text-cyan-400 w-14">
-                          {isId ? 'Pulang' : 'Return'}
-                        </span>
-                        <span className="font-mono text-slate-300">{trip.returnLeg.flightNumber}</span>
-                        <span className="font-mono font-bold text-white flex items-center gap-1">
-                          {trip.returnLeg.fromIata} <ArrowRight size={11} className="text-cyan-400" /> {trip.returnLeg.toIata}
-                        </span>
-                      </div>
-                      <span className="font-mono text-slate-200">
-                        {retDep.time}{retDep.nextDay ? '+1' : ''} → {retArr.time}{retArr.nextDay ? '+1' : ''}
-                      </span>
-                    </div>
+                      return (
+                        <div key={leg.legId} className="space-y-1.5">
+                          <div className={cn(
+                            'flex items-center justify-between rounded-lg px-3 py-2 border',
+                            legLive
+                              ? (isReturnLeg ? 'bg-cyan-900/25 border-cyan-600/50' : 'bg-sky-900/25 border-sky-600/50')
+                              : 'bg-[#0a0f1e] border-[#1e293b]'
+                          )}>
+                            <div className="flex items-center gap-2">
+                              <span className={cn('text-[10px] font-bold uppercase w-14', isReturnLeg ? 'text-cyan-400' : 'text-blue-400')}>
+                                Leg {lIdx + 1}
+                              </span>
+                              <span className="font-mono text-slate-300">{leg.flightNumber}</span>
+                              <span className="font-mono font-bold text-white flex items-center gap-1">
+                                {leg.fromIata} <ArrowRight size={11} className={isReturnLeg ? 'text-cyan-400' : 'text-blue-400'} /> {leg.toIata}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                              {leg.runwayNumber && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+                                  RWY {leg.runwayNumber}{leg.atcDelayMinutes ? ` · +${leg.atcDelayMinutes}m` : ''}
+                                </span>
+                              )}
+                              {(() => {
+                                const roundedDep = Math.round((((leg.departHour % 24) + 24) % 24) * 4) / 4;
+                                const isCustom = route.flightOverrides?.[leg.flightNumber] != null;
+                                return (
+                                  <>
+                                    <select
+                                      title={`Atur jam terbang ${leg.flightNumber}`}
+                                      value={roundedDep}
+                                      onChange={(e) => updateFlightNumberTime(route.id, leg.flightNumber, Number(e.target.value))}
+                                      className={cn(
+                                        'bg-[#111827] border rounded px-1.5 py-0.5 font-mono text-[11px] font-bold',
+                                        isCustom ? 'border-amber-500/60 text-amber-300' : 'border-[#1e293b] text-sky-400'
+                                      )}
+                                    >
+                                      {getDepartureTimeOptions(roundedDep).map((opt) => (
+                                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                      ))}
+                                    </select>
+                                    {isCustom && (
+                                      <button
+                                        type="button"
+                                        onClick={() => updateFlightNumberTime(route.id, leg.flightNumber, null)}
+                                        className="text-[10px] px-1 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-amber-300"
+                                      >
+                                        Auto
+                                      </button>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                              <span className="font-mono text-slate-200">
+                                {dep.nextDay ? '+1 ' : ''}→ {arr.time}{arr.nextDay ? '+1' : ''}
+                              </span>
+                            </div>
+                          </div>
+                          {nextLeg && (() => {
+                            const gapMins = Math.max(0, Math.round((nextLeg.departHour - leg.arriveHour) * 60));
+                            const gapLabel = gapMins >= 60 ? `${Math.floor(gapMins / 60)}h ${gapMins % 60}m` : `${gapMins} min`;
+                            return (
+                              <div className={cn('text-center text-[10px]', nextTransitLive ? 'text-amber-300 font-semibold' : 'text-slate-500')}>
+                                {nextTransitLive ? '● ' : ''}Turnaround {gapLabel} @ {leg.toIata}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
@@ -520,5 +627,6 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
         {tab === 'analysis' && <RouteAnalysis route={route} />}
       </div>
     </aside>
+    </>
   );
 }

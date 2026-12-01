@@ -1,12 +1,14 @@
 'use client';
 // src/components/fleet/AircraftDetail.tsx
-import { useState } from 'react';
-import { X, Plane, Wrench, DollarSign, Map, Armchair, Trash2 } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
+import { X, Plane, Wrench, DollarSign, Map as MapIcon, Armchair, Trash2, Clock, Plus, RotateCcw } from 'lucide-react';
 import type { Aircraft } from '../../types';
 import { useGameStore } from '../../store/gameStore';
 import { AIRCRAFT_MODELS_BY_ID } from '../../data/aircraft';
+import { AIRPORTS_BY_IATA, searchAirports } from '../../data/airports';
 import { aircraftManager } from '../../engine/AircraftManager';
-import { formatCurrency, dateToGameDate } from '../../lib/utils';
+import { getDepartureTimeOptions, resolveRouteItinerary } from '../../engine/FlightSchedule';
+import { calculateDistance, formatCurrency, dateToGameDate, cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import CabinConfigurator from './CabinConfigurator';
@@ -18,25 +20,80 @@ interface AircraftDetailProps {
 
 export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProps) {
   const [tab, setTab] = useState<'overview' | 'cabin' | 'economics' | 'maintenance' | 'assign'>('overview');
+  const [assignMode, setAssignMode] = useState<'single' | 'multileg'>(() =>
+    aircraft.rotation && aircraft.rotation.waypoints.length >= 3 ? 'multileg' : 'single'
+  );
   const {
+    airline,
+    hubs,
     routes,
     assignAircraftToRoute,
+    assignAircraftRotation,
     unassignAircraft,
     updateCabinConfig,
+    updateAircraftDepartureHour,
+    updateAircraftSchedule,
     scheduleMaintenance,
     sellAircraft,
     returnLeasedAircraft,
   } = useGameStore();
+
+  const hubIatas = useMemo(() => hubs.map(h => h.iata), [hubs]);
+  const defaultHub = airline?.hubIata || hubIatas[0] || '';
+
+  const [rotWaypoints, setRotWaypoints] = useState<string[]>(() =>
+    aircraft.rotation?.waypoints?.length ? aircraft.rotation.waypoints : (defaultHub ? [defaultHub] : [])
+  );
+  const [rotRouteIds, setRotRouteIds] = useState<string[]>(() => aircraft.rotation?.routeIds ?? []);
+  const [rotSearch, setRotSearch] = useState('');
+
+  useEffect(() => {
+    setRotWaypoints(aircraft.rotation?.waypoints?.length ? aircraft.rotation.waypoints : (defaultHub ? [defaultHub] : []));
+    setRotRouteIds(aircraft.rotation?.routeIds ?? []);
+  }, [aircraft.id, aircraft.rotation, defaultHub]);
+
+  const currentRotStop = rotWaypoints[rotWaypoints.length - 1] ?? defaultHub;
+  const currentStopAp = AIRPORTS_BY_IATA[currentRotStop];
+
+  const compatibleRoutes = routes.filter(r => r.distanceKm <= aircraft.range);
+  const connectedRoutes = useMemo(() => {
+    if (!currentRotStop) return compatibleRoutes;
+    return compatibleRoutes.filter(
+      r => r.originIata === currentRotStop || (!r.isOneWay && r.destIata === currentRotStop)
+    );
+  }, [compatibleRoutes, currentRotStop]);
+
+  const rotCandidateAirports = useMemo(() => {
+    if (!currentStopAp) return [];
+    return searchAirports(rotSearch, 40, currentRotStop).filter(ap => {
+      const d = calculateDistance(currentStopAp.lat, currentStopAp.lng, ap.lat, ap.lng);
+      return d <= aircraft.range;
+    });
+  }, [rotSearch, currentRotStop, currentStopAp, aircraft.range]);
+
+  const rotValidation = useMemo(() => {
+    if (rotWaypoints.length < 2) return null;
+    const isTwo = rotWaypoints.length === 2;
+    return resolveRouteItinerary(rotWaypoints, hubIatas, {
+      allowOneWayToHub: true,
+      autoCompleteNonHub: isTwo,
+    });
+  }, [rotWaypoints, hubIatas]);
+
+  const rotReturnHub = hubIatas.includes(rotWaypoints[0] ?? '') ? rotWaypoints[0] : defaultHub;
 
   const model = AIRCRAFT_MODELS_BY_ID[aircraft.modelId];
   const conditionPct = Math.round(aircraft.condition * 100);
   const maintCost = aircraftManager.calculateMaintenanceCost(aircraft);
   const saleValue = aircraftManager.calculateSaleValue(aircraft);
 
-  const compatibleRoutes = routes.filter(r => r.distanceKm <= aircraft.range);
-
   return (
-    <aside className="w-[420px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden">
+    <>
+      <div
+        className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-30 xl:hidden"
+        onClick={onClose}
+      />
+      <aside className="fixed inset-y-0 right-0 z-40 w-full sm:w-[420px] xl:static xl:w-[420px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden shadow-2xl xl:shadow-none">
       {/* Header */}
       <div className="px-5 py-4 border-b border-[#1e293b] flex items-center justify-between">
         <div>
@@ -58,7 +115,7 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
           { id: 'cabin', label: 'Cabin', icon: Armchair },
           { id: 'economics', label: 'Econ', icon: DollarSign },
           { id: 'maintenance', label: 'Maint.', icon: Wrench },
-          { id: 'assign', label: 'Route', icon: Map },
+          { id: 'assign', label: 'Route', icon: MapIcon },
         ].map(t => (
           <button
             key={t.id}
@@ -95,6 +152,49 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
                   <p className="text-slate-200 font-semibold">{item.value}</p>
                 </div>
               ))}
+            </div>
+            <div className="bg-[#111827] border border-[#1e293b] rounded-lg p-3 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-slate-300 font-semibold flex items-center gap-1.5">
+                    <Clock size={12} className="text-sky-400" /> Jam Terbang Pergi
+                  </p>
+                  <p className="text-[11px] text-slate-500">Default 07:00 — khusus pesawat ini</p>
+                </div>
+                <select
+                  value={aircraft.preferredDepartureHour ?? 7}
+                  onChange={(e) => updateAircraftDepartureHour(aircraft.id, Number(e.target.value))}
+                  className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1.5 font-mono text-sky-400"
+                >
+                  {getDepartureTimeOptions(aircraft.preferredDepartureHour ?? 7).map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e293b]">
+                <div>
+                  <p className="text-slate-300 font-semibold flex items-center gap-1.5">
+                    <Clock size={12} className="text-cyan-400" /> Jam Pulang / Turnaround
+                  </p>
+                  <p className="text-[11px] text-slate-500">Mis. pergi 05:00 &amp; pulang 17:00</p>
+                </div>
+                <select
+                  value={aircraft.preferredReturnHour == null ? 'auto' : String(aircraft.preferredReturnHour)}
+                  onChange={(e) =>
+                    updateAircraftSchedule(
+                      aircraft.id,
+                      aircraft.preferredDepartureHour ?? 7,
+                      e.target.value === 'auto' ? null : Number(e.target.value)
+                    )
+                  }
+                  className="bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1.5 font-mono text-cyan-400"
+                >
+                  <option value="auto">Auto (Tercepat)</option>
+                  {getDepartureTimeOptions(aircraft.preferredReturnHour ?? undefined).map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             {model?.description && (
               <p className="text-xs text-slate-400 leading-relaxed bg-[#111827] border border-[#1e293b] rounded-lg p-3">
@@ -206,12 +306,14 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
         )}
 
         {tab === 'assign' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {aircraft.assignedRouteId && (
-              <div className="bg-sky-900/20 border border-sky-700/40 rounded-lg p-3 flex items-center justify-between">
-                <div>
-                  <p className="text-xs text-slate-400">Currently Assigned</p>
-                  <p className="text-sm font-bold text-sky-300">{aircraft.assignedRouteLabel}</p>
+              <div className="bg-sky-900/20 border border-sky-700/40 rounded-lg p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-400">
+                    {aircraft.rotation ? 'Rotasi Multi-Leg Aktif' : 'Currently Assigned'}
+                  </p>
+                  <p className="text-sm font-bold text-sky-300 truncate">{aircraft.assignedRouteLabel}</p>
                 </div>
                 <Button size="xs" variant="outline" onClick={() => unassignAircraft(aircraft.id)}>
                   Unassign
@@ -219,40 +321,243 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
               </div>
             )}
 
-            <h4 className="text-xs font-semibold text-slate-400 uppercase">Compatible Routes ({compatibleRoutes.length})</h4>
-            {compatibleRoutes.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">
-                No routes within this aircraft&apos;s {aircraft.range.toLocaleString()} km range. Open a route in the Routes screen first.
-              </p>
+            {/* Single Route vs Multi-Leg Aircraft Rotation Switcher */}
+            <div className="flex bg-[#111827] border border-[#1e293b] p-0.5 rounded-lg text-xs">
+              <button
+                type="button"
+                onClick={() => setAssignMode('single')}
+                className={cn(
+                  'flex-1 py-1.5 rounded-md font-semibold transition-all',
+                  assignMode === 'single' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                )}
+              >
+                Rute Tunggal (PP)
+              </button>
+              <button
+                type="button"
+                onClick={() => setAssignMode('multileg')}
+                className={cn(
+                  'flex-1 py-1.5 rounded-md font-semibold transition-all',
+                  assignMode === 'multileg' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                )}
+              >
+                Rotasi Multi-Leg
+              </button>
+            </div>
+
+            {assignMode === 'single' ? (
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-semibold text-slate-400 uppercase">
+                  Compatible Routes ({compatibleRoutes.length})
+                </h4>
+                {compatibleRoutes.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-6 text-center">
+                    No routes within this aircraft&apos;s {aircraft.range.toLocaleString()} km range. Open a route in the Routes screen first.
+                  </p>
+                ) : (
+                  compatibleRoutes.map(r => {
+                    const countOnRoute = (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).length;
+                    const isHere = aircraft.assignedRouteId === r.id && !aircraft.rotation;
+                    return (
+                      <button
+                        key={r.id}
+                        onClick={() => assignAircraftToRoute(aircraft.id, r.id)}
+                        className={`w-full text-left p-3 rounded-lg border text-xs transition-all ${
+                          isHere
+                            ? 'bg-sky-900/30 border-sky-600 text-sky-200'
+                            : 'bg-[#111827] border-[#1e293b] text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex justify-between font-semibold">
+                          <span>{r.flightNumber}: {r.originIata} {r.isOneWay ? '→' : '↔'} {r.destIata}</span>
+                          <span>{Math.round(r.distanceKm).toLocaleString()} km</span>
+                        </div>
+                        <div className="flex justify-between text-slate-500 mt-1">
+                          <span>{r.frequencyPerWeek}x/week · LF {Math.round(r.loadFactor * 100)}%</span>
+                          <span>{isHere ? 'Assigned here' : `${countOnRoute} aircraft on route`}</span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             ) : (
-              compatibleRoutes.map(r => {
-                const countOnRoute = (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).length;
-                const isHere = aircraft.assignedRouteId === r.id;
-                return (
-                  <button
-                    key={r.id}
-                    onClick={() => assignAircraftToRoute(aircraft.id, r.id)}
-                    className={`w-full text-left p-3 rounded-lg border text-xs transition-all ${
-                      isHere
-                        ? 'bg-sky-900/30 border-sky-600 text-sky-200'
-                        : 'bg-[#111827] border-[#1e293b] text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="flex justify-between font-semibold">
-                      <span>{r.flightNumber}: {r.originIata} ↔ {r.destIata}</span>
-                      <span>{Math.round(r.distanceKm).toLocaleString()} km</span>
+              <div className="space-y-3 text-xs">
+                <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-300">Rantai Rotasi Pesawat</span>
+                    {rotWaypoints.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRotWaypoints(defaultHub ? [defaultHub] : []);
+                          setRotRouteIds([]);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1"
+                      >
+                        <RotateCcw size={11} /> Reset
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Visual chain pills */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(rotValidation?.resolvedWaypoints ?? rotWaypoints).map((code, idx) => {
+                      const isHub = hubIatas.includes(code);
+                      const isEditableTail = idx > 0 && idx === rotWaypoints.length - 1;
+                      return (
+                        <span key={`${code}-${idx}`} className="inline-flex items-center gap-1">
+                          {idx > 0 && <span className="text-slate-500">→</span>}
+                          <span className={cn(
+                            'px-2 py-0.5 rounded font-mono font-semibold border inline-flex items-center gap-1',
+                            isHub ? 'bg-cyan-950/50 border-cyan-700/50 text-cyan-300' : 'bg-[#0a0f1e] border-[#1e293b] text-slate-200'
+                          )}>
+                            {isHub ? '★ ' : ''}{code}
+                            {isEditableTail && (
+                              <button
+                                type="button"
+                                onClick={() => setRotWaypoints(prev => prev.slice(0, -1))}
+                                className="text-slate-400 hover:text-red-400"
+                              >
+                                <X size={10} />
+                              </button>
+                            )}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+
+                  {rotWaypoints.length === 2 && rotValidation?.autoCompletedPP && !hubIatas.includes(rotWaypoints[1]) && (
+                    <p className="text-[11px] text-amber-400">
+                      ⓘ {rotWaypoints[1]} bukan Hub — otomatis PP: <b>{rotValidation.resolvedWaypoints.join(' → ')}</b>
+                    </p>
+                  )}
+
+                  {rotWaypoints.length >= 3 && rotValidation && !rotValidation.endsAtHub && (
+                    <div className="bg-red-950/30 border border-red-700/40 rounded-lg p-2.5 space-y-2 text-red-300">
+                      <p className="text-[11px] font-medium">
+                        ✖ {rotValidation.terminalError}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRotWaypoints(prev => [...prev, rotReturnHub])}
+                          className="px-2 py-1 rounded bg-emerald-600/25 border border-emerald-500/50 text-emerald-300 text-[11px] font-semibold"
+                        >
+                          + Balik ke Hub ({rotReturnHub})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const back = rotWaypoints.slice(1, -1).reverse().concat([rotReturnHub]);
+                            setRotWaypoints(prev => [...prev, ...back]);
+                          }}
+                          className="px-2 py-1 rounded bg-sky-600/25 border border-sky-500/50 text-sky-300 text-[11px] font-semibold"
+                        >
+                          ↺ PP Jalur Balik (→ {rotReturnHub})
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex justify-between text-slate-500 mt-1">
-                      <span>{r.frequencyPerWeek}x/week · LF {Math.round(r.loadFactor * 100)}%</span>
-                      <span>{isHere ? 'Assigned here' : `${countOnRoute} aircraft on route`}</span>
-                    </div>
-                  </button>
-                );
-              })
+                  )}
+
+                  {rotValidation?.endsAtHub && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      className="w-full"
+                      disabled={compatibleRoutes.length === 0}
+                      onClick={() => assignAircraftRotation(aircraft.id, rotValidation.resolvedWaypoints, rotRouteIds)}
+                    >
+                      <Plane size={13} /> Terapkan Rotasi ({rotValidation.resolvedWaypoints.join(' → ')})
+                    </Button>
+                  )}
+
+                  {compatibleRoutes.length === 0 && (
+                    <p className="text-[11px] text-amber-400">
+                      Buat minimal 1 rute yang cocok terlebih dahulu di menu Routes agar rotasi dapat diaktifkan.
+                    </p>
+                  )}
+                </div>
+
+                {/* Connected Open Routes from current stop */}
+                {connectedRoutes.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold text-slate-400 uppercase">
+                      Rute Terbuka dari {currentRotStop}
+                    </p>
+                    {connectedRoutes.map(r => {
+                      const nextStop = r.originIata === currentRotStop ? r.destIata : r.originIata;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => {
+                            setRotWaypoints(prev => (prev[prev.length - 1] === nextStop ? prev : [...prev, nextStop]));
+                            setRotRouteIds(prev => (prev.includes(r.id) ? prev : [...prev, r.id]));
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-lg bg-[#111827] border border-[#1e293b] hover:border-blue-500 flex items-center justify-between text-slate-200"
+                        >
+                          <span>
+                            <Plus size={11} className="inline mr-1 text-sky-400" />
+                            <b className="font-mono text-sky-400">{currentRotStop} → {nextStop}</b>
+                            <span className="text-slate-500 ml-1.5">({r.flightNumber})</span>
+                          </span>
+                          <span className="font-mono text-slate-400">{Math.round(r.distanceKm)} km</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Pick any reachable city from current stop */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-slate-400 uppercase">
+                    Atau Tambah Kota Tujuan dari {currentRotStop}
+                  </p>
+                  <input
+                    type="text"
+                    placeholder={`Cari bandara dari ${currentRotStop} (mis. DPS, LOP, PNK, CGK)...`}
+                    value={rotSearch}
+                    onChange={(e) => setRotSearch(e.target.value)}
+                    className="w-full bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-1.5 text-slate-100 text-xs focus:outline-none focus:border-blue-500"
+                  />
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {rotCandidateAirports.slice(0, 20).map(ap => {
+                      const d = currentStopAp ? Math.round(calculateDistance(currentStopAp.lat, currentStopAp.lng, ap.lat, ap.lng)) : 0;
+                      const isHub = hubIatas.includes(ap.iata);
+                      return (
+                        <button
+                          key={ap.iata}
+                          type="button"
+                          onClick={() => {
+                            const matchedRoute = compatibleRoutes.find(
+                              r => (r.originIata === currentRotStop && r.destIata === ap.iata) ||
+                                   (r.destIata === currentRotStop && r.originIata === ap.iata)
+                            );
+                            setRotWaypoints(prev => (prev[prev.length - 1] === ap.iata ? prev : [...prev, ap.iata]));
+                            if (matchedRoute) {
+                              setRotRouteIds(prev => (prev.includes(matchedRoute.id) ? prev : [...prev, matchedRoute.id]));
+                            }
+                          }}
+                          className="w-full text-left px-3 py-1.5 rounded bg-[#111827] border border-[#1e293b] hover:border-blue-500 flex items-center justify-between text-slate-200"
+                        >
+                          <span>
+                            <span className="font-mono font-bold text-sky-400 mr-1.5">{ap.iata}</span>
+                            {ap.city} {isHub && <span className="text-cyan-400 font-semibold">★ HUB</span>}
+                          </span>
+                          <span className="font-mono text-slate-400">{d.toLocaleString()} km</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         )}
       </div>
     </aside>
+    </>
   );
 }

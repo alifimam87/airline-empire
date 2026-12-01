@@ -54,8 +54,8 @@ export function CompetitorScreen() {
   const selectedComp = competitors.find(c => c.id === selectedId) ?? null;
 
   return (
-    <div className="flex h-full bg-[#0a0f1e] overflow-hidden">
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
+    <div className="flex h-full bg-[#0a0f1e] overflow-hidden relative">
+      <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 space-y-6">
         <div>
           <h1 className="text-xl font-bold text-slate-100">{t('competitorsTitle')}</h1>
           <p className="text-sm text-slate-500 mt-0.5">
@@ -76,8 +76,15 @@ export function CompetitorScreen() {
                       ))}
                     </Pie>
                     <Tooltip
-                      contentStyle={{ backgroundColor: '#0d1529', border: '1px solid #1e293b', borderRadius: '8px', fontSize: '12px' }}
-                      formatter={(v: any) => formatCurrency(v, 'USD', true)}
+                      contentStyle={{
+                        backgroundColor: 'var(--surface-elevated)',
+                        border: '1px solid var(--border-subtle)',
+                        borderRadius: '8px',
+                        fontSize: '12px',
+                        color: 'var(--text-primary)',
+                      }}
+                      itemStyle={{ color: 'var(--text-primary)' }}
+                      formatter={(v) => formatCurrency(Number(Array.isArray(v) ? v[0] : (v ?? 0)), 'USD', true)}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -197,7 +204,7 @@ export function CompetitorScreen() {
                         )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Hub: {comp.hub} · {comp.homeCountry} {getCountryFlag(comp.homeCountryCode)}
+                        Hub: {comp.hub}{(comp.secondaryHubs?.length ?? 0) > 0 ? ` (+${comp.secondaryHubs?.join(', ')})` : ''} · {comp.homeCountry} {getCountryFlag(comp.homeCountryCode)}
                         {comp.recentAction && <span className="text-slate-400"> · {comp.recentAction}</span>}
                       </p>
                     </div>
@@ -229,7 +236,12 @@ export function CompetitorScreen() {
 
       {/* Competitor Detail Drawer */}
       {selectedComp && (
-        <aside className="w-[380px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden">
+        <>
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-30 xl:hidden"
+            onClick={() => setSelectedId(null)}
+          />
+          <aside className="fixed inset-y-0 right-0 z-40 w-full sm:w-[380px] xl:static xl:w-[380px] flex-shrink-0 bg-[#0d1529] border-l border-[#1e293b] flex flex-col h-full overflow-hidden shadow-2xl xl:shadow-none">
           <div className="px-5 py-4 border-b border-[#1e293b] flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-lg flex items-center justify-center text-white font-bold text-xs" style={{ backgroundColor: selectedComp.color }}>
@@ -237,7 +249,9 @@ export function CompetitorScreen() {
               </div>
               <div>
                 <h3 className="font-bold text-slate-100 text-sm">{selectedComp.name}</h3>
-                <p className="text-xs text-slate-400">Hub: {selectedComp.hub} · Rep: {selectedComp.reputation}/100</p>
+                <p className="text-xs text-slate-400">
+                  Hub: {selectedComp.hub}{(selectedComp.secondaryHubs?.length ?? 0) > 0 ? ` (${selectedComp.secondaryHubs?.join(', ')})` : ''} · Rep: {selectedComp.reputation}/100
+                </p>
               </div>
             </div>
             <button onClick={() => setSelectedId(null)} className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1a2235]">
@@ -265,6 +279,13 @@ export function CompetitorScreen() {
                 </span>
                 {!codeshareUnlocked && <span className="text-[11px] text-amber-400">🔒 Lv.25</span>}
               </div>
+              {!codeshareUnlocked && (
+                <p className="text-[11px] text-slate-500">
+                  {isId
+                    ? `Capai Level 25 untuk membuka perjanjian codeshare (+8% permintaan penumpang) dengan ${selectedComp.name}.`
+                    : `Reach Level 25 to sign a codeshare agreement (+8% passenger demand) with ${selectedComp.name}.`}
+                </p>
+              )}
               {codeshareUnlocked && selectedComp.isActive && (
                 codesharePartners.includes(selectedComp.id) ? (
                   <Button size="xs" variant="danger" className="w-full" onClick={() => cancelCodeshare(selectedComp.id)}>
@@ -317,7 +338,8 @@ export function CompetitorScreen() {
               </div>
             </div>
           </div>
-        </aside>
+          </aside>
+        </>
       )}
     </div>
   );

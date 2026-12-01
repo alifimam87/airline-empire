@@ -27,6 +27,7 @@ import { aircraftManager } from '../engine/AircraftManager';
 import { routeSimulator } from '../engine/RouteSimulator';
 import { financialEngine } from '../engine/FinancialEngine';
 import { marketSimulator } from '../engine/MarketSimulator';
+import { getRouteLegs, resolveRouteItinerary } from '../engine/FlightSchedule';
 import {
   createEmptyXpProgress,
   evaluateFleetExpansionXp,
@@ -57,13 +58,17 @@ export interface GameStore extends GameState {
   loadSaveState: (saved: GameState) => void;
 
   // Fleet
-  purchaseAircraft: (modelId: string, ownership: 'owned' | 'leased', isUsed?: boolean, quantity?: number) => boolean;
+  purchaseAircraft: (modelId: string, ownership: 'owned' | 'leased', isUsed?: boolean, quantity?: number, preferredDepartureHour?: number) => boolean;
   sellAircraft: (aircraftId: string) => boolean;
   returnLeasedAircraft: (aircraftId: string) => boolean;
   assignAircraftToRoute: (aircraftId: string, routeId: string) => void;
+  assignAircraftRotation: (aircraftId: string, waypoints: string[], routeIds: string[]) => boolean;
   unassignAircraft: (aircraftId: string) => void;
   updateCabinConfig: (aircraftId: string, config: CabinConfig[]) => void;
   updateRouteModelCabinConfig: (routeId: string, modelId: string, config: CabinConfig[]) => void;
+  updateAircraftDepartureHour: (aircraftId: string, departureHour: number) => void;
+  updateAircraftSchedule: (aircraftId: string, departureHour: number, returnHour?: number | null) => void;
+  updateAllAircraftSchedules: (departureHour: number, returnHour?: number | null) => void;
   scheduleMaintenance: (aircraftId: string) => boolean;
   setAutoMaintenance: (enabled: boolean) => void;
   setAutoMaintenanceThreshold: (threshold: number) => void;
@@ -76,6 +81,9 @@ export interface GameStore extends GameState {
   updateTicketPrices: (routeId: string, prices: TicketPrices) => void;
   updateFlightFrequency: (routeId: string, frequencyPerWeek: number) => void;
   updateDepartureHour: (routeId: string, departureHour: number) => void;
+  updateReturnDepartureHour: (routeId: string, returnHour: number | null) => void;
+  updateFlightNumberTime: (routeId: string, flightNumber: string, departureHour: number | null) => void;
+  clearFlightOverrides: (routeId: string) => void;
 
   // Airports & Hubs
   openSecondaryHub: (iata: string) => boolean;
@@ -377,9 +385,26 @@ export const useGameStore = create<GameStore>()(
       },
 
       loadSaveState(saved) {
+        const freshPresets = createInitialCompetitors();
+        const presetById = new Map(freshPresets.map(c => [c.id, c]));
+        const upgradedCompetitors = (saved.competitors ?? freshPresets).map(c => {
+          const preset = presetById.get(c.id);
+          if (preset && c.routes.length <= 8) {
+            return {
+              ...c,
+              routes: Array.from(new Set([...preset.routes, ...c.routes])),
+              secondaryHubs: Array.from(new Set([...(preset.secondaryHubs ?? []), ...(c.secondaryHubs ?? [])])),
+              monthlyRevenue: Math.max(c.monthlyRevenue, preset.monthlyRevenue),
+              monthlyExpenses: Math.max(c.monthlyExpenses, preset.monthlyExpenses),
+            };
+          }
+          return c;
+        });
+
         set(() => ({
           ...makeInitialState(),
           ...saved,
+          competitors: upgradedCompetitors,
           playerLevel: saved.playerLevel ?? 1,
           playerXp: saved.playerXp ?? 0,
           totalXpEarned: saved.totalXpEarned ?? 0,
@@ -393,7 +418,7 @@ export const useGameStore = create<GameStore>()(
         }));
       },
 
-      purchaseAircraft(modelId, ownership, isUsed = false, quantity = 1) {
+      purchaseAircraft(modelId, ownership, isUsed = false, quantity = 1, preferredDepartureHour = 7) {
         const model = AIRCRAFT_MODELS_BY_ID[modelId];
         const qty = Math.max(1, Math.min(50, Math.floor(quantity)));
         if (!model) return false;
@@ -409,6 +434,8 @@ export const useGameStore = create<GameStore>()(
         const totalUpfront = unitDeposit * qty;
         if (cash < totalUpfront) return false;
 
+        const cleanHour = Math.max(0, Math.min(23.75, Math.round(preferredDepartureHour * 4) / 4));
+
         set((state) => {
           const today = new Date(state.gameDate);
           const created: Aircraft[] = [];
@@ -418,7 +445,8 @@ export const useGameStore = create<GameStore>()(
               ownership,
               isUsed,
               today,
-              airline?.countryCode ?? 'US'
+              airline?.countryCode ?? 'US',
+              cleanHour
             );
             state.fleet.push(ac);
             created.push(ac);
@@ -563,6 +591,7 @@ export const useGameStore = create<GameStore>()(
 
           ac.assignedRouteId = route.id;
           ac.routeId = route.id;
+          ac.rotation = undefined;
           ac.assignedRouteLabel = `${route.originIata} → ${route.destIata}`;
           if (route.cabinOverrides?.[ac.modelId]) {
             applyCabinToAircraft(ac, route.cabinOverrides[ac.modelId]);
@@ -572,6 +601,73 @@ export const useGameStore = create<GameStore>()(
           ac.utilizationRate = aircraftManager.calculateUtilizationRate(ac, state.routes);
           simulationEngine.evaluateLevels(state);
         });
+      },
+
+      assignAircraftRotation(aircraftId, waypoints, routeIds) {
+        const snap = get();
+        const ac = snap.fleet.find(a => a.id === aircraftId);
+        if (!ac || waypoints.length < 2) return false;
+        const hubIatas = snap.hubs.map(h => h.iata);
+        const isTwoCity = waypoints.length === 2;
+        const res = resolveRouteItinerary(waypoints, hubIatas, {
+          allowOneWayToHub: true,
+          autoCompleteNonHub: isTwoCity,
+        });
+        if (!res.endsAtHub || res.resolvedWaypoints.length < 2) return false;
+
+        // Check max leg distance <= aircraft.range
+        for (let i = 0; i < res.resolvedWaypoints.length - 1; i++) {
+          const a = AIRPORTS_BY_IATA[res.resolvedWaypoints[i]];
+          const b = AIRPORTS_BY_IATA[res.resolvedWaypoints[i + 1]];
+          if (!a || !b) return false;
+          const dist = Math.round(routeSimulator.calculateDistance(a.lat, a.lng, b.lat, b.lng));
+          if (ac.range < dist) return false;
+        }
+
+        const anchorRouteId = routeIds[0] ?? snap.routes.find(
+          r => (r.originIata === res.resolvedWaypoints[0] && r.destIata === res.resolvedWaypoints[1]) ||
+               (r.originIata === res.resolvedWaypoints[1] && r.destIata === res.resolvedWaypoints[0])
+        )?.id;
+        if (!anchorRouteId) return false;
+
+        set((state) => {
+          const targetAc = state.fleet.find(a => a.id === aircraftId);
+          const anchorRoute = state.routes.find(r => r.id === anchorRouteId);
+          if (!targetAc || !anchorRoute) return;
+
+          if (targetAc.assignedRouteId && targetAc.assignedRouteId !== anchorRouteId) {
+            const prevRoute = state.routes.find(r => r.id === targetAc.assignedRouteId);
+            if (prevRoute) {
+              const prevIds = (prevRoute.assignedAircraftIds ?? (prevRoute.assignedAircraftId ? [prevRoute.assignedAircraftId] : []))
+                .filter(id => id !== aircraftId);
+              prevRoute.assignedAircraftIds = prevIds;
+              prevRoute.assignedAircraftId = prevIds[0] ?? null;
+              if (prevIds.length === 0) prevRoute.status = 'suspended';
+            }
+          }
+
+          const curIds = anchorRoute.assignedAircraftIds ?? (anchorRoute.assignedAircraftId ? [anchorRoute.assignedAircraftId] : []);
+          if (!curIds.includes(targetAc.id)) {
+            anchorRoute.assignedAircraftIds = [...curIds, targetAc.id];
+          }
+          anchorRoute.assignedAircraftId = anchorRoute.assignedAircraftIds[0] ?? null;
+
+          targetAc.assignedRouteId = anchorRoute.id;
+          targetAc.routeId = anchorRoute.id;
+          targetAc.rotation = {
+            waypoints: res.resolvedWaypoints,
+            routeIds: routeIds.length > 0 ? routeIds : [anchorRoute.id],
+          };
+          targetAc.assignedRouteLabel = res.resolvedWaypoints.join(' → ');
+          if (anchorRoute.cabinOverrides?.[targetAc.modelId]) {
+            applyCabinToAircraft(targetAc, anchorRoute.cabinOverrides[targetAc.modelId]);
+          }
+          if (targetAc.status === 'idle') targetAc.status = 'active';
+          if (targetAc.status === 'active') anchorRoute.status = 'active';
+          targetAc.utilizationRate = aircraftManager.calculateUtilizationRate(targetAc, state.routes);
+          simulationEngine.evaluateLevels(state);
+        });
+        return true;
       },
 
       unassignAircraft(aircraftId) {
@@ -590,6 +686,7 @@ export const useGameStore = create<GameStore>()(
           }
           ac.assignedRouteId = null;
           ac.routeId = null;
+          ac.rotation = undefined;
           ac.assignedRouteLabel = undefined;
           ac.utilizationRate = 0;
           if (ac.status === 'active') ac.status = 'idle';
@@ -712,13 +809,39 @@ export const useGameStore = create<GameStore>()(
         const dest = AIRPORTS_BY_IATA[destIata];
         if (!origin || !dest || originIata === destIata) return false;
 
-        const duplicate = stateSnap.routes.find(
-          r => (r.originIata === originIata && r.destIata === destIata) ||
-               (r.originIata === destIata && r.destIata === originIata)
-        );
+        const hubIatas = stateSnap.hubs.map(h => h.iata);
+        const rawStops = settings.waypoints?.length && settings.waypoints.length >= 2
+          ? settings.waypoints
+          : [originIata, destIata];
+        const itinerary = resolveRouteItinerary(rawStops, hubIatas, {
+          allowOneWayToHub: !!settings.isOneWay,
+          autoCompleteNonHub: true,
+        });
+        if (!itinerary.endsAtHub || itinerary.resolvedWaypoints.length < 2) return false;
+
+        const finalWaypoints = itinerary.resolvedWaypoints;
+        const legs = getRouteLegs({ originIata, destIata, waypoints: finalWaypoints, isOneWay: itinerary.isOneWay });
+        if (legs.length === 0) return false;
+
+        const sig = finalWaypoints.join('-');
+        const reverseTwoCitySig = finalWaypoints.length === 3 && finalWaypoints[0] === finalWaypoints[2]
+          ? `${finalWaypoints[1]}-${finalWaypoints[0]}-${finalWaypoints[1]}`
+          : '';
+        const duplicate = stateSnap.routes.find(r => {
+          const existingWp = r.waypoints?.length ? r.waypoints : (r.isOneWay ? [r.originIata, r.destIata] : [r.originIata, r.destIata, r.originIata]);
+          const existingSig = existingWp.join('-');
+          return existingSig === sig || (reverseTwoCitySig && existingSig === reverseTwoCitySig);
+        });
         if (duplicate) return false;
 
-        const distanceKm = Math.round(routeSimulator.calculateDistance(origin.lat, origin.lng, dest.lat, dest.lng));
+        const legDistances = legs.map(l => {
+          const a = AIRPORTS_BY_IATA[l.fromIata];
+          const b = AIRPORTS_BY_IATA[l.toIata];
+          return a && b ? Math.round(routeSimulator.calculateDistance(a.lat, a.lng, b.lat, b.lng)) : 0;
+        });
+        const maxLegDistanceKm = Math.max(...legDistances);
+        const avgDistanceKm = Math.round(legDistances.reduce((s, d) => s + d, 0) / legDistances.length);
+
         const requestedIds = settings.aircraftIds?.length
           ? settings.aircraftIds
           : settings.aircraftId
@@ -728,25 +851,29 @@ export const useGameStore = create<GameStore>()(
           .map(id => stateSnap.fleet.find(a => a.id === id))
           .filter((a): a is Aircraft => !!a);
 
-        if (assignedList.some(a => a.range < distanceKm)) return false;
+        if (assignedList.some(a => a.range < maxLegDistanceKm)) return false;
 
         const avgCruise = assignedList.length > 0
           ? assignedList.reduce((s, a) => s + a.cruiseSpeed, 0) / assignedList.length
           : 840;
-        const flightDurationHours = routeSimulator.calculateFlightDuration(distanceKm, avgCruise);
-        const refPrice = marketSimulator.calculateReferencePrice(distanceKm, 'economy');
-        const isInternational = origin.countryCode !== dest.countryCode;
+        const flightDurationHours = routeSimulator.calculateFlightDuration(avgDistanceKm, avgCruise);
+        const refPrice = marketSimulator.calculateReferencePrice(avgDistanceKm, 'economy');
+        const isInternational = finalWaypoints.some(code => {
+          const ap = AIRPORTS_BY_IATA[code];
+          return ap && ap.countryCode !== origin.countryCode;
+        });
         const allCargo = assignedList.length > 0 && assignedList.every(a => a.category === 'cargo');
         const lockCheck = getRouteLockReason(
           origin,
           dest,
-          distanceKm,
+          maxLegDistanceKm,
           allCargo,
           stateSnap.playerLevel,
           stateSnap.isSandboxMode
         );
         if (lockCheck.locked) return false;
 
+        const distanceKm = avgDistanceKm;
         const routeType = allCargo
           ? 'cargo'
           : isInternational ? 'international' : 'domestic';
@@ -762,6 +889,8 @@ export const useGameStore = create<GameStore>()(
             flightNumber,
             originIata,
             destIata,
+            waypoints: finalWaypoints,
+            isOneWay: itinerary.isOneWay,
             type: routeType,
             distanceKm,
             flightDurationHours,
@@ -769,7 +898,13 @@ export const useGameStore = create<GameStore>()(
             assignedAircraftId: validIds[0] ?? null,
             assignedAircraftIds: validIds,
             frequencyPerWeek: settings.frequencyPerWeek,
-            departureHour: settings.departureHour ?? 8,
+            departureHour: Math.max(
+              0,
+              Math.min(23.75, Math.round(((settings.departureHour ?? assignedList[0]?.preferredDepartureHour ?? 7)) * 4) / 4)
+            ),
+            returnDepartureHour: settings.returnDepartureHour != null
+              ? Math.max(0, Math.min(23.75, Math.round(settings.returnDepartureHour * 4) / 4))
+              : (assignedList[0]?.preferredReturnHour ?? null),
             prices: settings.prices,
             referencePrice: refPrice,
             openedDate: state.gameDate,
@@ -818,7 +953,7 @@ export const useGameStore = create<GameStore>()(
               }
               targetAc.assignedRouteId = routeId;
               targetAc.routeId = routeId;
-              targetAc.assignedRouteLabel = `${originIata} → ${destIata}`;
+              targetAc.assignedRouteLabel = finalWaypoints.join(' → ');
               if (targetAc.status === 'idle') targetAc.status = 'active';
               targetAc.utilizationRate = aircraftManager.calculateUtilizationRate(targetAc, [...state.routes, newRoute]);
             }
@@ -830,7 +965,7 @@ export const useGameStore = create<GameStore>()(
             timestamp: state.gameDate,
             type: 'info',
             title: 'New Route Launched',
-            message: `${flightNumber}: ${originIata} ↔ ${destIata} (${distanceKm.toLocaleString()} km, ${validIds.length} aircraft, ${settings.frequencyPerWeek}x/wk).`,
+            message: `${flightNumber}: ${finalWaypoints.join(' → ')} (${distanceKm.toLocaleString()} km avg leg, ${validIds.length} aircraft, ${settings.frequencyPerWeek}x/wk).`,
             read: false,
             category: 'route',
           });
@@ -916,12 +1051,108 @@ export const useGameStore = create<GameStore>()(
         });
       },
 
+      updateAircraftDepartureHour(aircraftId, departureHour) {
+        get().updateAircraftSchedule(aircraftId, departureHour, undefined);
+      },
+
+      updateAircraftSchedule(aircraftId, departureHour, returnHour) {
+        const cleanDep = Math.max(0, Math.min(23.75, Math.round(departureHour * 4) / 4));
+        const cleanRet = returnHour === undefined
+          ? undefined
+          : returnHour === null
+            ? null
+            : Math.max(0, Math.min(23.75, Math.round(returnHour * 4) / 4));
+        set((state) => {
+          const ac = state.fleet.find(a => a.id === aircraftId);
+          if (!ac) return;
+          ac.preferredDepartureHour = cleanDep;
+          if (cleanRet !== undefined) {
+            ac.preferredReturnHour = cleanRet;
+          }
+          ac.customSchedule = true;
+          if (ac.assignedRouteId) {
+            const route = state.routes.find(r => r.id === ac.assignedRouteId);
+            if (route) {
+              const assignedIds = route.assignedAircraftIds ?? (route.assignedAircraftId ? [route.assignedAircraftId] : []);
+              if (assignedIds.length <= 1) {
+                route.departureHour = cleanDep;
+                if (cleanRet !== undefined) route.returnDepartureHour = cleanRet;
+              }
+            }
+          }
+        });
+      },
+
+      updateAllAircraftSchedules(departureHour, returnHour) {
+        const cleanDep = Math.max(0, Math.min(23.75, Math.round(departureHour * 4) / 4));
+        const cleanRet = returnHour === undefined
+          ? undefined
+          : returnHour === null
+            ? null
+            : Math.max(0, Math.min(23.75, Math.round(returnHour * 4) / 4));
+        set((state) => {
+          for (const ac of state.fleet) {
+            ac.preferredDepartureHour = cleanDep;
+            if (cleanRet !== undefined) ac.preferredReturnHour = cleanRet;
+            ac.customSchedule = false;
+          }
+          for (const r of state.routes) {
+            r.departureHour = cleanDep;
+            if (cleanRet !== undefined) r.returnDepartureHour = cleanRet;
+          }
+        });
+      },
+
       updateDepartureHour(routeId, departureHour) {
+        const cleanHour = Math.max(0, Math.min(23.75, Math.round(departureHour * 4) / 4));
         set((state) => {
           const route = state.routes.find(r => r.id === routeId);
           if (route) {
-            route.departureHour = Math.max(0, Math.min(23, Math.floor(departureHour)));
+            route.departureHour = cleanHour;
+            const assignedIds = route.assignedAircraftIds ?? (route.assignedAircraftId ? [route.assignedAircraftId] : []);
+            for (const acId of assignedIds) {
+              const ac = state.fleet.find(a => a.id === acId);
+              if (ac && !ac.customSchedule) ac.preferredDepartureHour = cleanHour;
+            }
           }
+        });
+      },
+
+      updateReturnDepartureHour(routeId, returnHour) {
+        const cleanRet = returnHour === null
+          ? null
+          : Math.max(0, Math.min(23.75, Math.round(returnHour * 4) / 4));
+        set((state) => {
+          const route = state.routes.find(r => r.id === routeId);
+          if (route) {
+            route.returnDepartureHour = cleanRet;
+            const assignedIds = route.assignedAircraftIds ?? (route.assignedAircraftId ? [route.assignedAircraftId] : []);
+            for (const acId of assignedIds) {
+              const ac = state.fleet.find(a => a.id === acId);
+              if (ac && !ac.customSchedule) ac.preferredReturnHour = cleanRet;
+            }
+          }
+        });
+      },
+
+      updateFlightNumberTime(routeId, flightNumber, departureHour) {
+        set((state) => {
+          const route = state.routes.find(r => r.id === routeId);
+          if (!route) return;
+          if (!route.flightOverrides) route.flightOverrides = {};
+          if (departureHour === null) {
+            delete route.flightOverrides[flightNumber];
+          } else {
+            const cleanHour = Math.max(0, Math.min(23.75, Math.round(departureHour * 4) / 4));
+            route.flightOverrides[flightNumber] = cleanHour;
+          }
+        });
+      },
+
+      clearFlightOverrides(routeId) {
+        set((state) => {
+          const route = state.routes.find(r => r.id === routeId);
+          if (route) route.flightOverrides = {};
         });
       },
 

@@ -26,11 +26,17 @@ import { sampleDayFraction } from '../../lib/simClock';
 import {
   formatHourHHMM,
   generateRouteSchedule,
+  getDepartureTimeOptions,
+  getRouteWaypoints,
+  resolveRunwaySchedules,
+  validateResolvedSchedules,
   type ScheduledFlightLeg,
   type ScheduledRoundTrip,
 } from '../../engine/FlightSchedule';
+import type { Route } from '../../types';
 import { Card, CardBody } from '../ui/Card';
 import { Button } from '../ui/Button';
+import { FleetGanttChart } from '../schedule/FleetGanttChart';
 
 const DAY_NAMES_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY_NAMES_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -59,9 +65,47 @@ function formatHourDuration(hoursFloat: number): string {
   return `${h}h ${m}m`;
 }
 
+function getLegFlightStatus(
+  routeStatus: Route['status'],
+  leg: ScheduledFlightLeg,
+  prevLeg: ScheduledFlightLeg | null,
+  dayOffset: number,
+  currentHour: number,
+  isId: boolean
+) {
+  let status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended' = 'on_time';
+  if (routeStatus !== 'active') {
+    status = 'suspended';
+  } else if (dayOffset === 0) {
+    const inFlight =
+      (currentHour >= leg.departHour && currentHour < leg.arriveHour) ||
+      (currentHour + 24 >= leg.departHour && currentHour + 24 < leg.arriveHour);
+    if (inFlight) {
+      status = 'in_flight';
+    } else if (prevLeg && currentHour >= prevLeg.arriveHour && currentHour < leg.departHour) {
+      status = 'turnaround';
+    } else if (currentHour >= leg.arriveHour) {
+      status = 'completed';
+    }
+  }
+
+  const badge = status === 'in_flight'
+    ? { label: isId ? 'Terbang' : 'In Flight', cls: 'bg-sky-600/20 border-sky-500/50 text-sky-300', dot: 'bg-sky-400 animate-pulse' }
+    : status === 'completed'
+      ? { label: isId ? 'Selesai' : 'Arrived', cls: 'bg-emerald-700/25 border-emerald-600/40 text-emerald-300', dot: 'bg-emerald-400' }
+      : status === 'turnaround'
+        ? { label: 'Turnaround', cls: 'bg-amber-600/20 border-amber-500/40 text-amber-300', dot: 'bg-amber-400' }
+        : status === 'suspended'
+          ? { label: isId ? 'Ditangguhkan' : 'Suspended', cls: 'bg-red-700/25 border-red-600/40 text-red-300', dot: 'bg-red-400' }
+          : { label: isId ? 'Tepat Waktu' : 'On Time', cls: 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300', dot: 'bg-emerald-400' };
+
+  return { status, badge };
+}
+
 export function FlightScheduleScreen() {
   const {
     airline,
+    hubs,
     routes,
     fleet,
     gameDate,
@@ -69,6 +113,11 @@ export function FlightScheduleScreen() {
     isRunning,
     gameSpeed,
     updateDepartureHour,
+    updateReturnDepartureHour,
+    updateFlightNumberTime,
+    clearFlightOverrides,
+    updateAircraftSchedule,
+    updateAllAircraftSchedules,
   } = useGameStore();
   const {
     selectedRouteId,
@@ -84,9 +133,14 @@ export function FlightScheduleScreen() {
     [routes, selectedRouteId]
   );
 
+  const [viewMode, setViewMode] = useState<'airport' | 'route' | 'gantt'>(() => (selectedRouteId ? 'route' : 'airport'));
+  const [selectedAirportIata, setSelectedAirportIata] = useState<string>(() => airline?.hubIata || 'ALL');
+  const [airportDirFilter, setAirportDirFilter] = useState<'all' | 'departures' | 'arrivals'>('all');
   const [dayOffset, setDayOffset] = useState<number>(0); // 0 = Today, 1 = Tomorrow, etc.
   const [selectedAircraftIdx, setSelectedAircraftIdx] = useState<number>(0);
   const [currentHour, setCurrentHour] = useState<number>(7);
+  const [bulkDepHour, setBulkDepHour] = useState<number>(7);
+  const [bulkRetHour, setBulkRetHour] = useState<number | null>(null);
 
   useEffect(() => {
     const sync = () => {
@@ -101,6 +155,85 @@ export function FlightScheduleScreen() {
   useEffect(() => {
     setSelectedAircraftIdx(0);
   }, [activeRoute?.id]);
+
+  const todayDow = new Date(gameDate).getDay();
+  const targetDow = (todayDow + dayOffset) % 7;
+  const resolvedSchedules = useMemo(
+    () => resolveRunwaySchedules(routes, fleet, AIRPORTS_BY_IATA, targetDow, true),
+    [routes, fleet, targetDow]
+  );
+
+  const validationReport = useMemo(
+    () => validateResolvedSchedules(routes, fleet, resolvedSchedules, AIRPORTS_BY_IATA),
+    [routes, fleet, resolvedSchedules]
+  );
+
+  const networkAirports = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of routes) {
+      const sched = resolvedSchedules.get(r.id);
+      if (!sched) continue;
+      for (const trip of sched.roundTrips) {
+        for (const leg of trip.legs) {
+          counts.set(leg.fromIata, (counts.get(leg.fromIata) ?? 0) + 1);
+          counts.set(leg.toIata, (counts.get(leg.toIata) ?? 0) + 1);
+        }
+      }
+    }
+    const hubSet = new Set(hubs.map(h => h.iata));
+    return Array.from(counts.entries())
+      .map(([iata, movements]) => ({
+        iata,
+        airport: AIRPORTS_BY_IATA[iata],
+        isHub: hubSet.has(iata),
+        movements,
+      }))
+      .sort((a, b) => {
+        if (a.isHub !== b.isHub) return a.isHub ? -1 : 1;
+        return b.movements - a.movements;
+      });
+  }, [routes, resolvedSchedules, hubs]);
+
+  const effectiveAirportCode =
+    selectedAirportIata === 'ALL' || networkAirports.some(a => a.iata === selectedAirportIata)
+      ? selectedAirportIata
+      : (networkAirports[0]?.iata ?? 'ALL');
+
+  const airportBoardRows = useMemo(() => {
+    const rows: {
+      route: Route;
+      leg: ScheduledFlightLeg;
+      trip: ScheduledRoundTrip;
+      status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended';
+      badge: { label: string; cls: string; dot: string };
+      eventHour: number;
+      movementType: 'departure' | 'arrival';
+    }[] = [];
+
+    for (const route of routes) {
+      const sched = resolvedSchedules.get(route.id);
+      if (!sched) continue;
+      for (const trip of sched.roundTrips) {
+        const tripLegs = trip.legs?.length ? trip.legs : [trip.outbound, trip.returnLeg];
+        for (let idx = 0; idx < tripLegs.length; idx++) {
+          const leg = tripLegs[idx];
+          const prevLeg = idx > 0 ? tripLegs[idx - 1] : null;
+          const matchesDep = effectiveAirportCode === 'ALL' || leg.fromIata === effectiveAirportCode;
+          const matchesArr = effectiveAirportCode !== 'ALL' && leg.toIata === effectiveAirportCode;
+          const { status, badge } = getLegFlightStatus(route.status, leg, prevLeg, dayOffset, currentHour, isId);
+
+          if (matchesDep && airportDirFilter !== 'arrivals') {
+            rows.push({ route, leg, trip, status, badge, eventHour: leg.departHour, movementType: 'departure' });
+          }
+          if (matchesArr && airportDirFilter !== 'departures') {
+            rows.push({ route, leg, trip, status, badge, eventHour: leg.arriveHour, movementType: 'arrival' });
+          }
+        }
+      }
+    }
+    rows.sort((a, b) => a.eventHour - b.eventHour);
+    return rows;
+  }, [routes, resolvedSchedules, effectiveAirportCode, airportDirFilter, dayOffset, currentHour, isId]);
 
   if (!activeRoute) {
     return (
@@ -140,9 +273,14 @@ export function FlightScheduleScreen() {
     .map(id => fleet.find(a => a.id === id))
     .filter((a): a is NonNullable<typeof a> => !!a);
 
-  const todayDow = new Date(gameDate).getDay();
-  const targetDow = (todayDow + dayOffset) % 7;
-  const schedule = generateRouteSchedule(activeRoute, assignedAircraftList, targetDow, true);
+  const schedule = resolvedSchedules.get(activeRoute.id) ?? generateRouteSchedule(activeRoute, assignedAircraftList, targetDow, true);
+
+  const selectedAirportObj = effectiveAirportCode !== 'ALL' ? AIRPORTS_BY_IATA[effectiveAirportCode] : null;
+  const airportDepsCount = airportBoardRows.filter(r => r.movementType === 'departure').length;
+  const airportArrsCount = airportBoardRows.filter(r => r.movementType === 'arrival').length;
+  const airportEstPax = Math.round(
+    airportBoardRows.reduce((s, r) => s + r.trip.aircraftSeats * r.route.loadFactor, 0)
+  );
 
   // Flatten all outbound + return legs chronologically for the main timetable
   interface FlatFlightRow {
@@ -153,7 +291,10 @@ export function FlightScheduleScreen() {
 
   const flightRows: FlatFlightRow[] = [];
   for (const trip of schedule.roundTrips) {
-    for (const leg of [trip.outbound, trip.returnLeg]) {
+    const tripLegs = trip.legs?.length ? trip.legs : [trip.outbound, trip.returnLeg];
+    for (let idx = 0; idx < tripLegs.length; idx++) {
+      const leg = tripLegs[idx];
+      const prevLeg = idx > 0 ? tripLegs[idx - 1] : null;
       let status: FlatFlightRow['status'] = 'on_time';
       if (activeRoute.status !== 'active') {
         status = 'suspended';
@@ -164,9 +305,9 @@ export function FlightScheduleScreen() {
         if (inFlight) {
           status = 'in_flight';
         } else if (
-          leg.direction === 'return' &&
-          currentHour >= trip.outbound.arriveHour &&
-          currentHour < trip.returnLeg.departHour
+          prevLeg &&
+          currentHour >= prevLeg.arriveHour &&
+          currentHour < leg.departHour
         ) {
           status = 'turnaround';
         } else if (currentHour >= leg.arriveHour) {
@@ -180,7 +321,7 @@ export function FlightScheduleScreen() {
 
   const totalAirborneHours = flightRows.reduce((s, r) => s + r.leg.durationHours, 0);
   const estDailyPax = Math.round(
-    schedule.roundTrips.reduce((s, t) => s + t.aircraftSeats * 2 * activeRoute.loadFactor, 0)
+    schedule.roundTrips.reduce((s, t) => s + t.aircraftSeats * (t.legs?.length ?? 2) * activeRoute.loadFactor, 0)
   );
 
   // Selected aircraft rotation panel
@@ -190,23 +331,28 @@ export function FlightScheduleScreen() {
   const rotTrips = schedule.roundTrips.filter(tr =>
     rotAircraft ? tr.aircraftId === rotAircraft.id : tr.aircraftId === null
   );
-  const rotFlightsPerDay = rotTrips.length * 2;
+  const rotFlightsPerDay = rotTrips.reduce((s, t) => s + (t.legs?.length ?? 2), 0);
   const rotAirborneHours = rotTrips.reduce(
-    (s, t) => s + t.outbound.durationHours + t.returnLeg.durationHours,
+    (s, t) => s + (t.legs?.length ? t.legs.reduce((ls, l) => ls + l.durationHours, 0) : (t.outbound.durationHours + t.returnLeg.durationHours)),
     0
   );
   const rotUtilizationPct = Math.min(100, Math.round((rotAirborneHours / 16) * 100));
   const rotTurnaroundHours = rotTrips[0]?.turnaroundHours ?? 0.75;
 
-  // Build rotation timeline stops: e.g. SIN -> CGK -> SIN -> CGK...
+  // Build rotation timeline stops across ALL waypoints (e.g. CGK -> DPS -> LOP -> CGK)
   const timelineStops: { iata: string; isOrigin: boolean; active: boolean }[] = [];
   if (rotTrips.length > 0) {
-    timelineStops.push({ iata: activeRoute.originIata, isOrigin: true, active: false });
+    timelineStops.push({ iata: rotTrips[0].legs?.[0]?.fromIata ?? activeRoute.originIata, isOrigin: true, active: false });
     rotTrips.forEach((t) => {
-      const outActive = dayOffset === 0 && currentHour >= t.outbound.departHour && currentHour < t.outbound.arriveHour;
-      const retActive = dayOffset === 0 && currentHour >= t.returnLeg.departHour && currentHour < t.returnLeg.arriveHour;
-      timelineStops.push({ iata: activeRoute.destIata, isOrigin: false, active: outActive });
-      timelineStops.push({ iata: activeRoute.originIata, isOrigin: true, active: retActive });
+      const tripLegs = t.legs?.length ? t.legs : [t.outbound, t.returnLeg];
+      tripLegs.forEach((l) => {
+        const isLive = dayOffset === 0 && currentHour >= l.departHour && currentHour < l.arriveHour;
+        timelineStops.push({
+          iata: l.toIata,
+          isOrigin: l.toIata === activeRoute.originIata,
+          active: isLive,
+        });
+      });
     });
   }
 
@@ -223,7 +369,7 @@ export function FlightScheduleScreen() {
   const destUtc = getUtcOffsetLabel(dest?.timezone, dest?.lng ?? 0);
 
   return (
-    <div className="p-6 space-y-5 max-w-[1440px] mx-auto">
+    <div className="p-4 sm:p-6 space-y-5 max-w-[1440px] mx-auto">
       {/* Top Header + Route & Day Selector */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -241,35 +387,105 @@ export function FlightScheduleScreen() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Route Picker */}
-          <select
-            value={activeRoute.id}
-            onChange={(e) => selectRoute(e.target.value)}
-            className="bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-xs font-semibold text-slate-100 focus:outline-none focus:border-blue-500"
-          >
-            {routes.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.flightNumber}: {r.originIata} ↔ {r.destIata} ({r.frequencyPerWeek}x/wk)
-              </option>
-            ))}
-          </select>
-
-          {/* Departure Hour Quick Selector */}
-          <div className="flex items-center gap-1.5 bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs">
-            <Clock className="w-3.5 h-3.5 text-sky-400" />
-            <span className="text-slate-400 hidden sm:inline">{isId ? 'Berangkat:' : 'Start:'}</span>
-            <select
-              value={activeRoute.departureHour ?? 7}
-              onChange={(e) => updateDepartureHour(activeRoute.id, Number(e.target.value))}
-              className="bg-transparent font-mono font-bold text-sky-400 focus:outline-none"
+          {/* General Airport Board vs Per Route vs 24h Gantt Switcher */}
+          <div className="flex flex-wrap bg-[#111827] border border-[#1e293b] p-0.5 rounded-lg text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('airport')}
+              className={cn(
+                'px-3 py-1.5 rounded-md font-semibold transition-all',
+                viewMode === 'airport' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              )}
             >
-              {Array.from({ length: 24 }, (_, h) => (
-                <option key={h} value={h} className="bg-[#0d1529] text-slate-100">
-                  {String(h).padStart(2, '0')}:00
-                </option>
-              ))}
-            </select>
+              {isId ? 'Jadwal Bandara (Umum)' : 'Airport Board (All)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('route')}
+              className={cn(
+                'px-3 py-1.5 rounded-md font-semibold transition-all',
+                viewMode === 'route' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              )}
+            >
+              {isId ? 'Per Rute' : 'By Route'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('gantt')}
+              className={cn(
+                'px-3 py-1.5 rounded-md font-semibold transition-all inline-flex items-center gap-1.5',
+                viewMode === 'gantt' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+              )}
+            >
+              <span>{isId ? 'Gantt Chart (24 Jam)' : 'Gantt Chart (24h)'}</span>
+              {(validationReport.errorCount > 0 || validationReport.warningCount > 0) && (
+                <span
+                  className={cn(
+                    'px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold',
+                    validationReport.errorCount > 0
+                      ? 'bg-red-500 text-white'
+                      : 'bg-amber-500 text-slate-950'
+                  )}
+                >
+                  {validationReport.errorCount + validationReport.warningCount}
+                </span>
+              )}
+            </button>
           </div>
+
+          {viewMode === 'route' && (
+            <>
+              {/* Route Picker */}
+              <select
+                value={activeRoute.id}
+                onChange={(e) => selectRoute(e.target.value)}
+                className="bg-[#111827] border border-[#1e293b] rounded-lg px-3 py-2 text-xs font-semibold text-slate-100 focus:outline-none focus:border-blue-500"
+              >
+                {routes.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.flightNumber}: {getRouteWaypoints(r).join('→')} ({r.frequencyPerWeek}x/wk)
+                  </option>
+                ))}
+              </select>
+
+              {/* Outbound Departure Hour Quick Selector */}
+              <div className="flex items-center gap-1.5 bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs">
+                <Clock className="w-3.5 h-3.5 text-sky-400" />
+                <span className="text-slate-400 hidden sm:inline">{isId ? 'Pergi:' : 'Dep:'}</span>
+                <select
+                  value={activeRoute.departureHour ?? 7}
+                  onChange={(e) => updateDepartureHour(activeRoute.id, Number(e.target.value))}
+                  className="bg-transparent font-mono font-bold text-sky-400 focus:outline-none"
+                >
+                  {getDepartureTimeOptions(activeRoute.departureHour ?? 7).map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-[#0d1529] text-slate-100">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Return Departure Hour Quick Selector */}
+              {!activeRoute.isOneWay && (
+                <div className="flex items-center gap-1.5 bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs">
+                  <Clock className="w-3.5 h-3.5 text-cyan-400" />
+                  <span className="text-slate-400 hidden sm:inline">{isId ? 'Pulang:' : 'Ret:'}</span>
+                  <select
+                    value={activeRoute.returnDepartureHour == null ? 'auto' : String(activeRoute.returnDepartureHour)}
+                    onChange={(e) => updateReturnDepartureHour(activeRoute.id, e.target.value === 'auto' ? null : Number(e.target.value))}
+                    className="bg-transparent font-mono font-bold text-cyan-400 focus:outline-none"
+                  >
+                    <option value="auto" className="bg-[#0d1529] text-slate-100">Auto</option>
+                    {getDepartureTimeOptions(activeRoute.returnDepartureHour ?? undefined).map((opt) => (
+                      <option key={opt.value} value={opt.value} className="bg-[#0d1529] text-slate-100">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          )}
 
           {/* Day Picker */}
           <div className="flex items-center gap-1.5 bg-[#111827] border border-[#1e293b] rounded-lg px-2.5 py-1.5 text-xs">
@@ -291,7 +507,316 @@ export function FlightScheduleScreen() {
         </div>
       </div>
 
-      {/* Hero Route Pair Banner + 3 KPI Strip */}
+      {viewMode !== 'gantt' && (validationReport.errorCount > 0 || validationReport.warningCount > 0) && (
+        <div className={cn(
+          'rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs',
+          validationReport.errorCount > 0
+            ? 'bg-red-950/35 border-red-700/50 text-red-200'
+            : 'bg-amber-950/30 border-amber-700/45 text-amber-200'
+        )}>
+          <div className="flex items-center gap-2">
+            <AlertTriangle className={cn('w-4 h-4 shrink-0', validationReport.errorCount > 0 ? 'text-red-400' : 'text-amber-400')} />
+            <span>
+              {isId
+                ? `Validasi jadwal mendeteksi ${validationReport.errorCount} bentrok & ${validationReport.warningCount} peringatan runway/turnaround.`
+                : `Schedule check found ${validationReport.errorCount} conflict(s) & ${validationReport.warningCount} runway/turnaround warning(s).`}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setViewMode('gantt')}
+            className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-colors"
+          >
+            {isId ? 'Buka Gantt Chart' : 'Inspect in Gantt'}
+          </button>
+        </div>
+      )}
+
+      {viewMode === 'gantt' ? (
+        <FleetGanttChart
+          report={validationReport}
+          routes={routes}
+          fleet={fleet}
+          dayOffset={dayOffset}
+          currentHour={currentHour}
+          isId={isId}
+          onUpdateFlightTime={updateFlightNumberTime}
+          onInspectRoute={(routeId) => {
+            selectRoute(routeId);
+            setViewMode('route');
+          }}
+        />
+      ) : viewMode === 'airport' ? (
+        <div className="space-y-5">
+          {/* Airport Selector Chips + Direction Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedAirportIata('ALL')}
+                className={cn(
+                  'px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all',
+                  effectiveAirportCode === 'ALL'
+                    ? 'bg-blue-600 border-blue-500 text-white'
+                    : 'bg-[#111827] border-[#1e293b] text-slate-300 hover:border-slate-500'
+                )}
+              >
+                {isId ? `Semua Bandara (${networkAirports.length})` : `All Airports (${networkAirports.length})`}
+              </button>
+              {networkAirports.map((ap) => (
+                <button
+                  key={ap.iata}
+                  type="button"
+                  onClick={() => setSelectedAirportIata(ap.iata)}
+                  className={cn(
+                    'px-3 py-1.5 rounded-lg text-xs font-mono font-semibold border transition-all flex items-center gap-1.5',
+                    effectiveAirportCode === ap.iata
+                      ? 'bg-sky-600/25 border-sky-500 text-sky-300'
+                      : 'bg-[#111827] border-[#1e293b] text-slate-300 hover:border-slate-500'
+                  )}
+                >
+                  <span>{getCountryFlag(ap.airport?.countryCode ?? '')}</span>
+                  <span>{ap.isHub ? '★ ' : ''}{ap.iata}</span>
+                  <span className="text-[10px] text-slate-400">({ap.movements})</span>
+                </button>
+              ))}
+            </div>
+
+            {effectiveAirportCode !== 'ALL' && (
+              <div className="flex bg-[#111827] border border-[#1e293b] p-0.5 rounded-lg text-xs">
+                {([
+                  { id: 'all', label: isId ? 'Semua' : 'All' },
+                  { id: 'departures', label: isId ? 'Berangkat' : 'Departures' },
+                  { id: 'arrivals', label: isId ? 'Tiba' : 'Arrivals' },
+                ] as const).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setAirportDirFilter(f.id)}
+                    className={cn(
+                      'px-2.5 py-1 rounded-md font-medium transition-all',
+                      airportDirFilter === f.id ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Airport Summary Banner */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-8 bg-[#111827] border border-[#1e293b] rounded-2xl p-5 flex items-center justify-between gap-4">
+              {selectedAirportObj ? (
+                <div className="flex items-center gap-3.5">
+                  <span className="text-3xl leading-none">{getCountryFlag(selectedAirportObj.countryCode)}</span>
+                  <div>
+                    <p className="text-base font-bold text-slate-100">
+                      {selectedAirportObj.city} <span className="font-mono text-sky-400">({selectedAirportObj.iata})</span>
+                    </p>
+                    <p className="text-xs text-slate-400">{selectedAirportObj.name}</p>
+                    <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      {getUtcOffsetLabel(selectedAirportObj.timezone, selectedAirportObj.lng)} · {selectedAirportObj.runways} Runway · Maks {selectedAirportObj.runways * 4} terbang/mendarat per jam
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <p className="text-base font-bold text-slate-100">
+                    {isId ? 'Papan Jadwal Penerbangan Nasional & Global' : 'Network-Wide Flight Information Display (FIDS)'}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {isId ? 'Menampilkan seluruh keberangkatan pesawat Anda hari ini di semua bandara jaringan.' : 'Showing all departures across your active airport network today.'}
+                  </p>
+                </div>
+              )}
+              <div className="text-right text-xs hidden sm:block">
+                <p className="text-slate-400">{isId ? 'Total Rute Aktif' : 'Active Routes'}</p>
+                <p className="text-xl font-bold font-mono text-sky-400">{routes.length}</p>
+              </div>
+            </div>
+
+            <div className="lg:col-span-4 bg-[#111827] border border-[#1e293b] rounded-2xl p-5 grid grid-cols-3 gap-3 items-center">
+              <div>
+                <p className="text-lg font-bold font-mono text-sky-400">{airportDepsCount}</p>
+                <p className="text-[11px] text-slate-400">{isId ? 'Berangkat' : 'Departures'}</p>
+              </div>
+              <div>
+                <p className="text-lg font-bold font-mono text-cyan-400">{effectiveAirportCode === 'ALL' ? airportDepsCount : airportArrsCount}</p>
+                <p className="text-[11px] text-slate-400">{effectiveAirportCode === 'ALL' ? (isId ? 'Sektor' : 'Sectors') : (isId ? 'Tiba' : 'Arrivals')}</p>
+              </div>
+              <div>
+                <p className="text-lg font-bold font-mono text-emerald-400">{airportEstPax.toLocaleString()}</p>
+                <p className="text-[11px] text-slate-400">{isId ? 'Est. Pax' : 'Est. Pax'}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Bulk Schedule Control for ALL Aircraft & Routes */}
+          <div className="bg-[#111827] border border-[#1e293b] rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-sky-400 shrink-0" />
+              <div>
+                <p className="font-semibold text-slate-200">
+                  {isId ? 'Atur Jam Pergi & Pulang Semua Pesawat' : 'Bulk Schedule All Aircraft (Outbound & Return)'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {isId ? 'Ubah serentak atau ubah langsung jam di tiap baris penerbangan pada tabel di bawah.' : 'Apply to entire fleet at once, or edit individual flight times directly in the table below.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1">
+                <span className="text-slate-400">{isId ? 'Pergi:' : 'Dep:'}</span>
+                <select
+                  value={bulkDepHour}
+                  onChange={(e) => setBulkDepHour(Number(e.target.value))}
+                  className="bg-transparent font-mono font-bold text-sky-400 focus:outline-none"
+                >
+                  {getDepartureTimeOptions(bulkDepHour).map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-center gap-1.5 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1">
+                <span className="text-slate-400">{isId ? 'Pulang:' : 'Ret:'}</span>
+                <select
+                  value={bulkRetHour == null ? 'auto' : String(bulkRetHour)}
+                  onChange={(e) => setBulkRetHour(e.target.value === 'auto' ? null : Number(e.target.value))}
+                  className="bg-transparent font-mono font-bold text-cyan-400 focus:outline-none"
+                >
+                  <option value="auto">Auto</option>
+                  {getDepartureTimeOptions(bulkRetHour ?? undefined).map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => updateAllAircraftSchedules(bulkDepHour, bulkRetHour)}
+              >
+                {isId ? 'Terapkan ke Semua' : 'Apply to All'}
+              </Button>
+            </div>
+          </div>
+
+          {/* General Airport Timetable Table */}
+          <div className="bg-[#111827] border border-[#1e293b] rounded-2xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-[#1e293b] bg-[#0d1529]/60 text-xs text-slate-400">
+                    <th className="text-left font-semibold px-4 py-3.5">{isId ? 'No. Terbang' : 'Flight No.'}</th>
+                    <th className="text-left font-semibold px-4 py-3.5">{isId ? 'Arah' : 'Dir'}</th>
+                    <th className="text-left font-semibold px-4 py-3.5">{isId ? 'Dari → Tujuan' : 'Route'}</th>
+                    <th className="text-left font-semibold px-4 py-3.5">{isId ? 'Jam (Runway)' : 'Time (RWY)'}</th>
+                    <th className="text-left font-semibold px-4 py-3.5">{isId ? 'Pesawat' : 'Aircraft'}</th>
+                    <th className="text-right font-semibold px-4 py-3.5">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1e293b]">
+                  {airportBoardRows.map((row) => {
+                    const dep = formatHourHHMM(row.leg.departHour);
+                    const arr = formatHourHHMM(row.leg.arriveHour);
+                    const destAp = AIRPORTS_BY_IATA[row.leg.toIata];
+                    const origAp = AIRPORTS_BY_IATA[row.leg.fromIata];
+                    return (
+                      <tr
+                        key={`${row.movementType}-${row.leg.legId}`}
+                        onClick={() => {
+                          selectRoute(row.route.id);
+                          setViewMode('route');
+                        }}
+                        className={cn(
+                          'cursor-pointer transition-colors hover:bg-[#1a2235]/60',
+                          row.status === 'in_flight' && 'bg-blue-950/25'
+                        )}
+                      >
+                        <td className="px-4 py-3 font-mono font-bold text-slate-100">{row.leg.flightNumber}</td>
+                        <td className="px-4 py-3 text-xs">
+                          <span className={cn(
+                            'px-2 py-0.5 rounded font-semibold',
+                            row.movementType === 'departure'
+                              ? 'bg-sky-950/60 text-sky-300 border border-sky-700/40'
+                              : 'bg-cyan-950/60 text-cyan-300 border border-cyan-700/40'
+                          )}>
+                            {row.movementType === 'departure' ? (isId ? 'BERANGKAT' : 'DEP') : (isId ? 'TIBA' : 'ARR')}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <div className="font-mono font-bold text-slate-200 flex items-center gap-1.5">
+                            <span>{row.leg.fromIata}</span>
+                            <ArrowRight className="w-3 h-3 text-sky-400" />
+                            <span>{row.leg.toIata}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            {origAp?.city ?? row.leg.fromIata} → {destAp?.city ?? row.leg.toIata}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-slate-200" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {(() => {
+                              const roundedDep = Math.round((((row.leg.departHour % 24) + 24) % 24) * 4) / 4;
+                              const isCustom = row.route.flightOverrides?.[row.leg.flightNumber] != null;
+                              return (
+                                <>
+                                  <select
+                                    title={`Atur jam terbang ${row.leg.flightNumber}`}
+                                    value={roundedDep}
+                                    onChange={(e) => updateFlightNumberTime(row.route.id, row.leg.flightNumber, Number(e.target.value))}
+                                    className={cn(
+                                      'bg-[#0a0f1e] border rounded px-1.5 py-0.5 font-mono text-xs font-bold focus:outline-none focus:border-blue-500',
+                                      isCustom ? 'border-amber-500/60 text-amber-300' : 'border-[#1e293b] text-sky-400'
+                                    )}
+                                  >
+                                    {getDepartureTimeOptions(roundedDep).map((opt) => (
+                                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                    ))}
+                                  </select>
+                                  {isCustom && (
+                                    <button
+                                      type="button"
+                                      title="Kembalikan ke jadwal default"
+                                      onClick={() => updateFlightNumberTime(row.route.id, row.leg.flightNumber, null)}
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-amber-300"
+                                    >
+                                      Auto
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()}
+                            <span>→ {arr.time}{arr.nextDay ? <span className="text-amber-400 ml-0.5">+1</span> : null}</span>
+                          </div>
+                          {row.leg.runwayNumber && (
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              RWY {row.leg.runwayNumber}{row.leg.atcDelayMinutes ? <span className="text-amber-400 ml-1">+{row.leg.atcDelayMinutes}m ATC</span> : ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <p className="font-mono font-semibold text-slate-100">{row.trip.aircraftReg}</p>
+                          <p className="text-slate-400">{row.trip.aircraftModel}</p>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border', row.badge.cls)}>
+                            <span className={cn('w-1.5 h-1.5 rounded-full', row.badge.dot)} />
+                            {row.badge.label}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Hero Route Pair Banner + 3 KPI Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-8 bg-[#111827] border border-[#1e293b] rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
           {/* Origin */}
@@ -302,7 +827,9 @@ export function FlightScheduleScreen() {
                 {origin?.city ?? activeRoute.originIata} <span className="text-sky-400 font-mono">({activeRoute.originIata})</span>
               </p>
               <p className="text-[11px] text-slate-400 truncate max-w-[190px]">{origin?.name}</p>
-              <p className="text-[11px] font-mono text-slate-500">{originUtc}</p>
+              <p className="text-[11px] font-mono text-slate-500">
+                {originUtc} · {origin?.runways ?? 1} Runway (Maks {(origin?.runways ?? 1) * 4}/jam)
+              </p>
             </div>
           </div>
 
@@ -359,6 +886,20 @@ export function FlightScheduleScreen() {
         {/* Flight Schedule Table */}
         <div className="xl:col-span-8 bg-[#111827] border border-[#1e293b] rounded-2xl overflow-hidden flex flex-col">
           <div className="overflow-x-auto">
+            {Object.keys(activeRoute.flightOverrides ?? {}).length > 0 && (
+              <div className="px-4 py-2 border-b border-[#1e293b] bg-[#0a0f1e]/60 flex items-center justify-between text-xs">
+                <span className="text-amber-300">
+                  {Object.keys(activeRoute.flightOverrides ?? {}).length} nomor penerbangan menggunakan jam khusus
+                </span>
+                <button
+                  type="button"
+                  onClick={() => clearFlightOverrides(activeRoute.id)}
+                  className="text-sky-400 hover:underline font-medium"
+                >
+                  {isId ? 'Reset Semua ke Default' : 'Reset All to Default'}
+                </button>
+              </div>
+            )}
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[#1e293b] bg-[#0d1529]/60 text-xs text-slate-400">
@@ -411,7 +952,48 @@ export function FlightScheduleScreen() {
                         </span>
                       </td>
                       <td className="px-4 py-3.5 font-mono text-slate-200">
-                        {dep.time}{dep.nextDay ? <span className="text-[10px] text-amber-400 ml-0.5">+1</span> : null}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {(() => {
+                            const roundedDep = Math.round((((leg.departHour % 24) + 24) % 24) * 4) / 4;
+                            const isCustom = activeRoute.flightOverrides?.[leg.flightNumber] != null;
+                            return (
+                              <>
+                                <select
+                                  title={`Atur jam terbang ${leg.flightNumber}`}
+                                  value={roundedDep}
+                                  onChange={(e) => updateFlightNumberTime(activeRoute.id, leg.flightNumber, Number(e.target.value))}
+                                  className={cn(
+                                    'bg-[#0a0f1e] border rounded px-2 py-0.5 font-mono text-xs font-bold focus:outline-none focus:border-blue-500',
+                                    isCustom ? 'border-amber-500/60 text-amber-300' : 'border-[#1e293b] text-sky-400'
+                                  )}
+                                >
+                                  {getDepartureTimeOptions(roundedDep).map((opt) => (
+                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                  ))}
+                                </select>
+                                {dep.nextDay ? <span className="text-[10px] text-amber-400">+1</span> : null}
+                                {isCustom && (
+                                  <button
+                                    type="button"
+                                    title="Kembalikan ke jadwal default"
+                                    onClick={() => updateFlightNumberTime(activeRoute.id, leg.flightNumber, null)}
+                                    className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-amber-300"
+                                  >
+                                    Auto
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+                        {leg.runwayNumber && (
+                          <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
+                            <span>RWY {leg.runwayNumber}</span>
+                            {leg.atcDelayMinutes ? (
+                              <span className="text-amber-400">+{leg.atcDelayMinutes}m ATC</span>
+                            ) : null}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3.5 font-mono text-slate-200">
                         {arr.time}{arr.nextDay ? <span className="text-[10px] text-amber-400 ml-0.5">+1</span> : null}
@@ -476,13 +1058,13 @@ export function FlightScheduleScreen() {
           <div
             className="relative rounded-xl overflow-hidden border border-[#1e293b] h-28 flex items-center justify-center px-4"
             style={{
-              background: `linear-gradient(135deg, ${airline?.logoColor ?? '#1d4ed8'}33 0%, #0a1628 55%, #0ea5e922 100%)`,
+              background: `linear-gradient(135deg, ${airline?.logoColor ?? '#1d4ed8'} 0%, #0f172a 75%)`,
             }}
           >
-            <div className="absolute top-2.5 left-3 text-[10px] font-bold uppercase tracking-widest text-slate-300/80">
+            <div className="absolute top-2.5 left-3 text-[10px] font-bold uppercase tracking-widest text-white/90" style={{ color: '#ffffff' }}>
               {airline?.name ?? 'Airline Empire'}
             </div>
-            <div className="absolute bottom-2 right-3 font-mono text-[10px] text-sky-300/90">
+            <div className="absolute bottom-2 right-3 font-mono text-[10px]" style={{ color: '#bae6fd' }}>
               {rotAircraft ? `${rotAircraft.totalSeats} seats · ${Math.round(rotAircraft.condition * 100)}% cond` : 'Assign aircraft'}
             </div>
             <svg viewBox="0 0 260 72" className="w-56 h-20 drop-shadow-lg" aria-hidden="true">
@@ -497,6 +1079,43 @@ export function FlightScheduleScreen() {
               <path d="M214 39 L228 41 L214 43 Z" fill="#0f172a" />
             </svg>
           </div>
+
+          {rotAircraft && (
+            <div className="grid grid-cols-2 gap-2 text-xs bg-[#0a0f1e] border border-[#1e293b] rounded-xl p-2.5">
+              <div>
+                <p className="text-[10px] text-slate-500 mb-1">{isId ? 'Pergi Pesawat Ini' : 'Unit Outbound'}</p>
+                <select
+                  value={rotAircraft.customSchedule ? (rotAircraft.preferredDepartureHour ?? activeRoute.departureHour ?? 7) : (activeRoute.departureHour ?? 7)}
+                  onChange={(e) => updateAircraftSchedule(rotAircraft.id, Number(e.target.value), rotAircraft.preferredReturnHour ?? activeRoute.returnDepartureHour ?? null)}
+                  className="w-full bg-[#111827] border border-[#1e293b] rounded px-2 py-1 font-mono font-bold text-sky-400"
+                >
+                  {getDepartureTimeOptions(rotAircraft.preferredDepartureHour ?? activeRoute.departureHour ?? 7).map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+              {!activeRoute.isOneWay && (
+                <div>
+                  <p className="text-[10px] text-slate-500 mb-1">{isId ? 'Pulang / Turnaround' : 'Unit Return'}</p>
+                  <select
+                    value={(rotAircraft.customSchedule ? rotAircraft.preferredReturnHour : (activeRoute.returnDepartureHour ?? rotAircraft.preferredReturnHour)) == null
+                      ? 'auto'
+                      : String(rotAircraft.customSchedule ? rotAircraft.preferredReturnHour : (activeRoute.returnDepartureHour ?? rotAircraft.preferredReturnHour))}
+                    onChange={(e) => {
+                      const depVal = rotAircraft.customSchedule ? (rotAircraft.preferredDepartureHour ?? activeRoute.departureHour ?? 7) : (activeRoute.departureHour ?? 7);
+                      updateAircraftSchedule(rotAircraft.id, depVal, e.target.value === 'auto' ? null : Number(e.target.value));
+                    }}
+                    className="w-full bg-[#111827] border border-[#1e293b] rounded px-2 py-1 font-mono font-bold text-cyan-400"
+                  >
+                    <option value="auto">Auto</option>
+                    {getDepartureTimeOptions((rotAircraft.preferredReturnHour ?? activeRoute.returnDepartureHour) ?? undefined).map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Daily Utilization */}
           <div className="space-y-1.5">
@@ -643,6 +1262,8 @@ export function FlightScheduleScreen() {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }
