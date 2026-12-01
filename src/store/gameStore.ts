@@ -63,6 +63,7 @@ export interface GameStore extends GameState {
   assignAircraftToRoute: (aircraftId: string, routeId: string) => void;
   unassignAircraft: (aircraftId: string) => void;
   updateCabinConfig: (aircraftId: string, config: CabinConfig[]) => void;
+  updateRouteModelCabinConfig: (routeId: string, modelId: string, config: CabinConfig[]) => void;
   scheduleMaintenance: (aircraftId: string) => boolean;
   setAutoMaintenance: (enabled: boolean) => void;
   setAutoMaintenanceThreshold: (threshold: number) => void;
@@ -104,6 +105,15 @@ export interface GameStore extends GameState {
   // Computed
   getCompanyValue: () => number;
   getFleetUtilization: () => number;
+}
+
+function applyCabinToAircraft(ac: Aircraft, config: CabinConfig[]): void {
+  const cloned = config.map(c => ({ ...c }));
+  ac.cabinConfig = cloned;
+  ac.economySeats = cloned.find(c => c.class === 'economy')?.seats ?? 0;
+  ac.businessSeats = cloned.find(c => c.class === 'business')?.seats ?? 0;
+  ac.firstSeats = cloned.find(c => c.class === 'first')?.seats ?? 0;
+  ac.totalSeats = ac.economySeats + ac.businessSeats + ac.firstSeats;
 }
 
 const START_ISO = new Date('2024-01-01T00:00:00.000Z').toISOString();
@@ -554,6 +564,9 @@ export const useGameStore = create<GameStore>()(
           ac.assignedRouteId = route.id;
           ac.routeId = route.id;
           ac.assignedRouteLabel = `${route.originIata} → ${route.destIata}`;
+          if (route.cabinOverrides?.[ac.modelId]) {
+            applyCabinToAircraft(ac, route.cabinOverrides[ac.modelId]);
+          }
           if (ac.status === 'idle') ac.status = 'active';
           if (ac.status === 'active') route.status = 'active';
           ac.utilizationRate = aircraftManager.calculateUtilizationRate(ac, state.routes);
@@ -587,11 +600,25 @@ export const useGameStore = create<GameStore>()(
         set((state) => {
           const ac = state.fleet.find(a => a.id === aircraftId);
           if (!ac) return;
-          ac.cabinConfig = config;
-          ac.economySeats = config.find(c => c.class === 'economy')?.seats ?? 0;
-          ac.businessSeats = config.find(c => c.class === 'business')?.seats ?? 0;
-          ac.firstSeats = config.find(c => c.class === 'first')?.seats ?? 0;
-          ac.totalSeats = ac.economySeats + ac.businessSeats + ac.firstSeats;
+          applyCabinToAircraft(ac, config);
+        });
+      },
+
+      updateRouteModelCabinConfig(routeId, modelId, config) {
+        set((state) => {
+          const route = state.routes.find(r => r.id === routeId);
+          if (!route) return;
+          if (!route.cabinOverrides) route.cabinOverrides = {};
+          route.cabinOverrides[modelId] = config.map(c => ({ ...c }));
+
+          const routeAcIds = route.assignedAircraftIds?.length
+            ? route.assignedAircraftIds
+            : route.assignedAircraftId ? [route.assignedAircraftId] : [];
+          for (const ac of state.fleet) {
+            if (routeAcIds.includes(ac.id) && ac.modelId === modelId) {
+              applyCabinToAircraft(ac, config);
+            }
+          }
         });
       },
 

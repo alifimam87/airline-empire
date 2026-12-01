@@ -1,6 +1,6 @@
 'use client';
 // src/components/fleet/CabinConfigurator.tsx
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Check, Armchair } from 'lucide-react';
 import type { Aircraft, CabinConfig } from '../../types';
 import { AIRCRAFT_MODELS_BY_ID } from '../../data/aircraft';
@@ -10,9 +10,11 @@ import { formatCurrency } from '../../lib/utils';
 interface CabinConfiguratorProps {
   aircraft: Aircraft;
   onSave: (config: CabinConfig[]) => void;
+  contextKey?: string;
+  scopeNote?: string;
 }
 
-export default function CabinConfigurator({ aircraft, onSave }: CabinConfiguratorProps) {
+export default function CabinConfigurator({ aircraft, onSave, contextKey, scopeNote }: CabinConfiguratorProps) {
   const model = AIRCRAFT_MODELS_BY_ID[aircraft.modelId];
   const maxSeats = model?.maxSeats ?? aircraft.totalSeats;
 
@@ -20,6 +22,13 @@ export default function CabinConfigurator({ aircraft, onSave }: CabinConfigurato
   const [business, setBusiness] = useState(aircraft.businessSeats);
   const [economy, setEconomy] = useState(aircraft.economySeats);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setFirst(aircraft.firstSeats);
+    setBusiness(aircraft.businessSeats);
+    setEconomy(aircraft.economySeats);
+    setSaved(false);
+  }, [contextKey, aircraft.id, aircraft.firstSeats, aircraft.businessSeats, aircraft.economySeats]);
 
   if (aircraft.category === 'cargo' || maxSeats === 0) {
     return (
@@ -92,6 +101,11 @@ export default function CabinConfigurator({ aircraft, onSave }: CabinConfigurato
 
   return (
     <div className="space-y-4">
+      {scopeNote && (
+        <div className="bg-blue-950/30 border border-blue-700/40 rounded-lg px-3 py-2 text-xs text-blue-200">
+          {scopeNote}
+        </div>
+      )}
       {/* Presets */}
       <div className="flex gap-2">
         <button onClick={() => applyPreset('all-econ')} className="flex-1 py-1.5 text-xs rounded-lg bg-[#0d1424] border border-[#1e293b] text-slate-300 hover:border-sky-500">

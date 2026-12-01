@@ -107,6 +107,8 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
         {tab === 'cabin' && (
           <CabinConfigurator
             aircraft={aircraft}
+            contextKey={`ac:${aircraft.id}`}
+            scopeNote={`Berlaku khusus untuk pesawat ${aircraft.registration} (${aircraft.assignedRouteLabel || 'Idle'}) — tidak mengubah pesawat tipe sama di rute lain.`}
             onSave={(cfg) => updateCabinConfig(aircraft.id, cfg)}
           />
         )}

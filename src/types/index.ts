@@ -229,6 +229,7 @@ export interface Route {
   frequencyPerWeek: number;
   departureHour: number;
   prices: TicketPrices;
+  cabinOverrides?: Record<string, CabinConfig[]>; // modelId -> route-specific seat layout
   referencePrice: number;
   openedDate: ISODateString;
 

@@ -1,7 +1,7 @@
 'use client';
 // src/components/routes/RouteDetail.tsx
 import { useState, useEffect } from 'react';
-import { X, Plane, DollarSign, BarChart3, Calendar, Pause, Play, Trash2, Plus, Unlink, Clock, ArrowRight } from 'lucide-react';
+import { X, Plane, DollarSign, BarChart3, Calendar, Pause, Play, Trash2, Plus, Unlink, Clock, ArrowRight, Armchair } from 'lucide-react';
 import type { Route } from '../../types';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
@@ -14,6 +14,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import PricingPanel from './PricingPanel';
 import RouteAnalysis from './RouteAnalysis';
+import CabinConfigurator from '../fleet/CabinConfigurator';
 
 const DAY_NAMES_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const DAY_NAMES_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -24,7 +25,8 @@ interface RouteDetailProps {
 }
 
 export default function RouteDetail({ route, onClose }: RouteDetailProps) {
-  const [tab, setTab] = useState<'overview' | 'timetable' | 'pricing' | 'schedule' | 'analysis'>('overview');
+  const [tab, setTab] = useState<'overview' | 'timetable' | 'cabin' | 'pricing' | 'schedule' | 'analysis'>('overview');
+  const [selectedCabinModelId, setSelectedCabinModelId] = useState<string>('');
   const {
     fleet,
     competitors,
@@ -36,6 +38,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
     unassignAircraft,
     updateFlightFrequency,
     updateDepartureHour,
+    updateRouteModelCabinConfig,
     suspendRoute,
     resumeRoute,
     closeRoute,
@@ -104,6 +107,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
         {[
           { id: 'overview', label: 'Overview', icon: Plane },
           { id: 'timetable', label: isId ? `Jadwal (${dailySchedule.tripsToday}× PP)` : `Schedule (${dailySchedule.tripsToday}× RT)`, icon: Clock },
+          { id: 'cabin', label: isId ? 'Kursi' : 'Seats', icon: Armchair },
           { id: 'pricing', label: 'Pricing', icon: DollarSign },
           { id: 'schedule', label: `Fleet (${assignedAircraftList.length})`, icon: Calendar },
           { id: 'analysis', label: 'Analysis', icon: BarChart3 },
@@ -349,6 +353,78 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
             </div>
           </div>
         )}
+
+        {tab === 'cabin' && (() => {
+          const modelGroups = Array.from(
+            assignedAircraftList.reduce((map, ac) => {
+              const list = map.get(ac.modelId) ?? [];
+              list.push(ac);
+              map.set(ac.modelId, list);
+              return map;
+            }, new Map<string, typeof assignedAircraftList>())
+          );
+
+          if (modelGroups.length === 0) {
+            return (
+              <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-6 text-center text-xs text-slate-400">
+                {isId
+                  ? 'Tugaskan minimal 1 pesawat ke rute ini terlebih dahulu di tab Fleet untuk mengatur kursi khusus rute ini.'
+                  : 'Assign at least 1 aircraft on the Fleet tab to configure seat layout for this route.'}
+              </div>
+            );
+          }
+
+          const activeModelId = modelGroups.some(([id]) => id === selectedCabinModelId)
+            ? selectedCabinModelId
+            : modelGroups[0][0];
+          const groupAircraft = modelGroups.find(([id]) => id === activeModelId)![1];
+          const repAc = groupAircraft[0];
+          const override = route.cabinOverrides?.[activeModelId];
+          const effectiveAircraft = override
+            ? {
+                ...repAc,
+                cabinConfig: override,
+                economySeats: override.find(c => c.class === 'economy')?.seats ?? 0,
+                businessSeats: override.find(c => c.class === 'business')?.seats ?? 0,
+                firstSeats: override.find(c => c.class === 'first')?.seats ?? 0,
+                totalSeats: override.reduce((s, c) => s + c.seats, 0),
+              }
+            : repAc;
+
+          return (
+            <div className="space-y-4">
+              {modelGroups.length > 1 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {modelGroups.map(([mId, list]) => (
+                    <button
+                      key={mId}
+                      onClick={() => setSelectedCabinModelId(mId)}
+                      className={cn(
+                        'px-2.5 py-1.5 rounded-lg text-xs border font-medium transition-all',
+                        activeModelId === mId
+                          ? 'bg-blue-600 border-blue-500 text-white'
+                          : 'bg-[#111827] border-[#1e293b] text-slate-300 hover:text-white'
+                      )}
+                    >
+                      {list[0].modelName} ({list.length})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <CabinConfigurator
+                aircraft={effectiveAircraft}
+                contextKey={`route:${route.id}:model:${activeModelId}`}
+                scopeNote={
+                  isId
+                    ? `Khusus Rute ${route.originIata} ↔ ${route.destIata} · Tipe ${repAc.modelName} (${groupAircraft.length} unit di rute ini). Tidak mengubah pesawat tipe sama di rute lain.`
+                    : `Scoped strictly to ${route.originIata} ↔ ${route.destIata} · ${repAc.modelName} (${groupAircraft.length} unit(s) on this route). Other routes remain unchanged.`
+                }
+                onSave={(cfg) => updateRouteModelCabinConfig(route.id, activeModelId, cfg)}
+              />
+            </div>
+          );
+        })()}
 
         {tab === 'pricing' && <PricingPanel route={route} aircraftList={assignedAircraftList} />}
 
