@@ -7,7 +7,7 @@ import { useGameStore } from '../../store/gameStore';
 import { useUIStore, type MapStyle } from '../../store/uiStore';
 import { AIRPORTS, AIRPORTS_BY_IATA } from '../../data/airports';
 import { GAME_CONFIG } from '../../data/gameConfig';
-import { formatCurrency } from '../../lib/utils';
+import { calculateDistance, formatCurrency } from '../../lib/utils';
 import { sampleDayFraction } from '../../lib/simClock';
 import {
   evaluateAircraftLiveState,
@@ -308,6 +308,7 @@ export default function WorldMap({
     }
 
     const activePlanes: AnimatedPlane[] = [];
+    const planeByAcId = new Map<string, AnimatedPlane>();
     // Precompute real-time schedules for all 7 days of the week (0..6) so midnight rollover never destroys markers or drops overnight flights
     const runwaySchedulesByDow = new Map<number, ReturnType<typeof resolveRunwaySchedules>>();
     for (let d = 0; d < 7; d++) {
@@ -463,6 +464,23 @@ export default function WorldMap({
         }
 
         const key = `${route.id}:${ac.id}`;
+        const existingPlane = planeByAcId.get(ac.id);
+        if (existingPlane) {
+          // Merge multi-route trips & legPoints into the single physical aircraft marker
+          acLegPoints.forEach((pts, segKey) => {
+            if (!existingPlane.legPoints.has(segKey)) {
+              existingPlane.legPoints.set(segKey, pts);
+            }
+          });
+          for (let d = 0; d < 7; d++) {
+            const merged = [...(existingPlane.tripsByDow.get(d) ?? []), ...(tripsByDow.get(d) ?? [])];
+            merged.sort((a, b) => a.outbound.departHour - b.outbound.departHour);
+            existingPlane.tripsByDow.set(d, merged);
+          }
+          planeMarkersByKeyRef.current.set(key, existingPlane.marker);
+          return;
+        }
+
         const labelBg = isLightMap ? 'rgba(255,255,255,0.92)' : 'rgba(13,21,41,0.9)';
         const labelBorder = isLightMap ? '#94a3b8' : '#334155';
         const labelText = isLightMap ? '#0f172a' : '#e2e8f0';
@@ -591,6 +609,7 @@ export default function WorldMap({
         });
 
         activePlanes.push(planeEntry);
+        planeByAcId.set(ac.id, planeEntry);
       });
     });
 
@@ -719,8 +738,9 @@ export default function WorldMap({
       points: [number, number][];
       marker: L.Marker;
       rotEl: HTMLElement | null;
-      phaseOffset: number;
-      cycleSpeed: number;
+      departHour: number;
+      flightHours: number;
+      turnaroundHours: number;
     }
 
     const compFlights: CompFlight[] = [];
@@ -733,7 +753,7 @@ export default function WorldMap({
         const dest = AIRPORTS_BY_IATA[destCode];
         if (!origin || !dest) return;
 
-        const points = greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], 20);
+        const points = greatCirclePoints([origin.lat, origin.lng], [dest.lat, dest.lng], 28);
         if (showCompetitorRoutes) {
           L.polyline(points, {
             color: comp.color,
@@ -743,17 +763,29 @@ export default function WorldMap({
           }).addTo(routeLayer);
         }
 
-        // Sample deterministic live competitor traffic (cap ~6 flights per airline = <= 48 markers total)
+        // Scheduled live competitor traffic based on real route distance, departure time, turnaround, and overnight parking
         if (showCompetitorTraffic && idx < 6) {
           let hash = 0;
           for (let i = 0; i < routeCode.length; i++) {
             hash = (hash * 31 + routeCode.charCodeAt(i)) % 997;
           }
+          const distKm = calculateDistance(origin.lat, origin.lng, dest.lat, dest.lng);
+          const flightHours = Math.max(0.75, Math.min(10.5, distKm / 820 + 0.4));
+          const departHour = 5 + ((hash * 7 + idx * 3) % 14); // 05:00 .. 18:00
+          const turnaroundHours = 0.75; // 45 min turnaround at destination
+
+          const formatH = (hr: number) => {
+            const norm = ((hr % 24) + 24) % 24;
+            const hh = Math.floor(norm);
+            const mm = Math.floor((norm - hh) * 60);
+            return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+          };
+
           const icon = L.divIcon({
             className: 'comp-plane-icon',
             iconSize: [16, 16],
             iconAnchor: [8, 8],
-            html: `<div class="comp-rot" style="width:16px;height:16px;display:flex;align-items:center;justify-content:center;opacity:0.8;">
+            html: `<div class="comp-rot" style="width:16px;height:16px;display:flex;align-items:center;justify-content:center;opacity:0.85;">
               <svg width="13" height="13" viewBox="0 0 24 24" stroke="#ffffff" stroke-width="1.2">
                 <path fill="${comp.color}" d="M12 2L14.5 9.5L22 12L14.5 14L14.5 19.5L17.5 21.5L12 20L6.5 21.5L9.5 19.5L9.5 14L2 12L9.5 9.5Z"/>
               </svg>
@@ -761,14 +793,19 @@ export default function WorldMap({
           });
           const marker = L.marker(points[0], { icon, interactive: true, zIndexOffset: 200 });
           const flightNo = `${comp.iataCode}${100 + ((hash % 850) + idx)}`;
-          marker.bindTooltip(`${comp.name} · ${flightNo} (${origCode}↔${destCode})`, { direction: 'top', offset: [0, -8] });
+          const retDep = departHour + flightHours + turnaroundHours;
+          marker.bindTooltip(
+            `${comp.name} · ${flightNo} (${origCode}↔${destCode}) · ${formatH(departHour)} & ${formatH(retDep)}`,
+            { direction: 'top', offset: [0, -8] }
+          );
           compPlaneLayer.addLayer(marker);
           compFlights.push({
             points,
             marker,
             rotEl: null,
-            phaseOffset: (hash % 100) / 100,
-            cycleSpeed: 1 + (hash % 3) * 0.5,
+            departHour,
+            flightHours,
+            turnaroundHours,
           });
         }
       });
@@ -776,14 +813,52 @@ export default function WorldMap({
 
     if (compFlights.length === 0) return;
 
+    const evalScheduleWindow = (h: number, start: number, dur: number): number | null => {
+      for (const cand of [h, h + 24]) {
+        if (cand >= start && cand < start + dur) {
+          return (cand - start) / dur;
+        }
+      }
+      return null;
+    };
+
     let frameId = 0;
     const animateComp = () => {
       const { isPaused: paused, isRunning: running, gameSpeed: speed } = simRef.current;
       const dayFrac = sampleDayFraction(paused, running, speed, GAME_CONFIG.realSecondsPerGameDay);
+      const currentHour = dayFrac * 24;
+
       for (const cf of compFlights) {
-        const raw = (dayFrac * cf.cycleSpeed + cf.phaseOffset) % 1;
-        const goingReturn = raw >= 0.5;
-        const progress = goingReturn ? (raw - 0.5) * 2 : raw * 2;
+        const outStart = cf.departHour;
+        const turnStart = outStart + cf.flightHours;
+        const retStart = turnStart + cf.turnaroundHours;
+
+        const outP = evalScheduleWindow(currentHour, outStart, cf.flightHours);
+        const turnP = outP === null ? evalScheduleWindow(currentHour, turnStart, cf.turnaroundHours) : null;
+        const retP = outP === null && turnP === null ? evalScheduleWindow(currentHour, retStart, cf.flightHours) : null;
+
+        let isAirborne = false;
+        let goingReturn = false;
+        let progress = 0;
+
+        if (outP !== null) {
+          isAirborne = true;
+          goingReturn = false;
+          progress = outP;
+        } else if (turnP !== null) {
+          isAirborne = false;
+          goingReturn = false;
+          progress = 1; // Parked at destination during turnaround
+        } else if (retP !== null) {
+          isAirborne = true;
+          goingReturn = true;
+          progress = retP;
+        } else {
+          isAirborne = false;
+          goingReturn = false;
+          progress = 0; // Parked at origin awaiting next departure
+        }
+
         const totalPts = cf.points.length - 1;
         const exactIdx = (goingReturn ? 1 - progress : progress) * totalPts;
         const i0 = Math.max(0, Math.min(totalPts - 1, Math.floor(exactIdx)));
@@ -804,6 +879,7 @@ export default function WorldMap({
         }
         if (cf.rotEl) {
           cf.rotEl.style.transform = `rotate(${angleDeg.toFixed(1)}deg)`;
+          cf.rotEl.style.opacity = isAirborne ? '0.92' : '0.42';
         }
       }
       frameId = requestAnimationFrame(animateComp);
