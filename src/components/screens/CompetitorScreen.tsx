@@ -54,13 +54,18 @@ export function CompetitorScreen() {
   const selectedComp = competitors.find(c => c.id === selectedId) ?? null;
 
   return (
-    <div className="flex h-full bg-[#0a0f1e] overflow-hidden relative">
-      <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 space-y-6">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100">{t('competitorsTitle')}</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {competitors.filter(c => c.isActive).length} active rival airlines expanding, adjusting fares, and competing for market share
-          </p>
+    <div className="flex h-full bg-[var(--bg-primary)] overflow-hidden relative">
+      <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 space-y-5 max-w-[1600px] mx-auto">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E4ED8] to-[#2563EB] flex items-center justify-center shadow-[0_6px_18px_rgba(37,99,235,0.4)] shrink-0">
+            <Users className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h1 className="text-xl font-extrabold text-slate-100 tracking-tight">{t('competitorsTitle')}</h1>
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+              {competitors.filter(c => c.isActive).length} active rival airlines expanding, adjusting fares, and competing for market share
+            </p>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -178,6 +183,12 @@ export function CompetitorScreen() {
             const profit = comp.monthlyRevenue - comp.monthlyExpenses;
             const isGrowing = profit >= 0;
             const fleetTotal = comp.fleet.reduce((s, f) => s + f.count, 0);
+            const overlapCount = routes.filter(
+              r =>
+                r.status === 'active' &&
+                (comp.routes.includes(`${r.originIata}-${r.destIata}`) ||
+                  comp.routes.includes(`${r.destIata}-${r.originIata}`))
+            ).length;
 
             return (
               <Card
@@ -199,6 +210,11 @@ export function CompetitorScreen() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="font-semibold text-slate-200">{comp.name}</p>
                         <Badge variant={comp.stage}>{comp.stage}</Badge>
+                        {overlapCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                            {overlapCount} {isId ? 'rute bersaing' : 'contested'}
+                          </span>
+                        )}
                         {!comp.isActive && (
                           <Badge variant="grounded">{comp.mergedInto ? `Merged → ${comp.mergedInto}` : 'Bankrupt'}</Badge>
                         )}

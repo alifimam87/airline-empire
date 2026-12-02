@@ -42,7 +42,7 @@ import { addDays, generateId, getMonthYear } from '../lib/utils';
 export interface GameStore extends GameState {
   // Airline & Profile
   createAirline: (setup: AirlineSetup) => void;
-  updateAirlineProfile: (updates: Partial<Pick<Airline, 'name' | 'slogan' | 'logoColor' | 'marketingBudgetMonthly'>>) => void;
+  updateAirlineProfile: (updates: Partial<Pick<Airline, 'name' | 'slogan' | 'logoColor' | 'logoUrl' | 'marketingBudgetMonthly'>>) => void;
 
   // Staff & Operations
   updateServiceQuality: (level: 1 | 2 | 3 | 4 | 5) => void;
@@ -61,9 +61,10 @@ export interface GameStore extends GameState {
   purchaseAircraft: (modelId: string, ownership: 'owned' | 'leased', isUsed?: boolean, quantity?: number, preferredDepartureHour?: number) => boolean;
   sellAircraft: (aircraftId: string) => boolean;
   returnLeasedAircraft: (aircraftId: string) => boolean;
-  assignAircraftToRoute: (aircraftId: string, routeId: string) => void;
+  assignAircraftToRoute: (aircraftId: string, routeId: string, options?: { keepExisting?: boolean; isTemporarySubstitute?: boolean }) => void;
   assignAircraftRotation: (aircraftId: string, waypoints: string[], routeIds: string[]) => boolean;
   unassignAircraft: (aircraftId: string) => void;
+  unassignAircraftFromRoute: (aircraftId: string, routeId: string) => void;
   updateCabinConfig: (aircraftId: string, config: CabinConfig[]) => void;
   updateRouteModelCabinConfig: (routeId: string, modelId: string, config: CabinConfig[]) => void;
   updateAircraftDepartureHour: (aircraftId: string, departureHour: number) => void;
@@ -98,6 +99,8 @@ export interface GameStore extends GameState {
   leaveAlliance: () => void;
   foundSubsidiary: (name: string, focus: 'regional' | 'low_cost' | 'cargo') => boolean;
   dismissLevelUp: (id: string) => void;
+  dismissRouteCoverageAlerts: () => void;
+  dismissScenarioPopup: () => void;
 
   // Finance
   takeLoan: (amount: number, interestRate: number, termMonths: number) => void;
@@ -225,6 +228,7 @@ export const useGameStore = create<GameStore>()(
             iataCode: setup.iataCode.toUpperCase().slice(0, 3),
             slogan: setup.slogan?.trim() || 'Connecting Worlds, Elevating Journeys',
             logoColor: setup.logoColor || '#3b82f6',
+            logoUrl: setup.logoUrl,
             hubIata: hubAirport.iata,
             country: hubAirport.country,
             countryCode: hubAirport.countryCode,
@@ -316,6 +320,7 @@ export const useGameStore = create<GameStore>()(
           if (updates.name !== undefined) state.airline.name = updates.name;
           if (updates.slogan !== undefined) state.airline.slogan = updates.slogan;
           if (updates.logoColor !== undefined) state.airline.logoColor = updates.logoColor;
+          if (updates.logoUrl !== undefined) state.airline.logoUrl = updates.logoUrl || undefined;
           if (updates.marketingBudgetMonthly !== undefined) {
             state.airline.marketingBudgetMonthly = Math.max(0, updates.marketingBudgetMonthly);
           }
@@ -563,22 +568,26 @@ export const useGameStore = create<GameStore>()(
         return true;
       },
 
-      assignAircraftToRoute(aircraftId, routeId) {
+      assignAircraftToRoute(aircraftId, routeId, options) {
         set((state) => {
           const ac = state.fleet.find(a => a.id === aircraftId);
           const route = state.routes.find(r => r.id === routeId);
           if (!ac || !route) return;
           if (ac.range < route.distanceKm) return;
 
-          // Remove from any previous route (keep other planes on that previous route!)
-          if (ac.assignedRouteId && ac.assignedRouteId !== routeId) {
-            const prevRoute = state.routes.find(r => r.id === ac.assignedRouteId);
-            if (prevRoute) {
-              const prevIds = (prevRoute.assignedAircraftIds ?? (prevRoute.assignedAircraftId ? [prevRoute.assignedAircraftId] : []))
-                .filter(id => id !== aircraftId);
-              prevRoute.assignedAircraftIds = prevIds;
-              prevRoute.assignedAircraftId = prevIds[0] ?? null;
-              if (prevIds.length === 0) prevRoute.status = 'suspended';
+          const keepExisting = options?.keepExisting ?? false;
+
+          // Remove from previous routes only when replacing (keepExisting === false)
+          if (!keepExisting) {
+            for (const prevRoute of state.routes) {
+              if (prevRoute.id === routeId) continue;
+              const prevIds = prevRoute.assignedAircraftIds ?? (prevRoute.assignedAircraftId ? [prevRoute.assignedAircraftId] : []);
+              if (prevIds.includes(aircraftId)) {
+                const filtered = prevIds.filter(id => id !== aircraftId);
+                prevRoute.assignedAircraftIds = filtered;
+                prevRoute.assignedAircraftId = filtered[0] ?? null;
+                if (filtered.length === 0) prevRoute.status = 'suspended';
+              }
             }
           }
 
@@ -589,15 +598,30 @@ export const useGameStore = create<GameStore>()(
           }
           route.assignedAircraftId = route.assignedAircraftIds[0] ?? null;
 
-          ac.assignedRouteId = route.id;
-          ac.routeId = route.id;
+          // Sync all assigned routes onto aircraft
+          const matchingRoutes = state.routes.filter(r =>
+            (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).includes(ac.id)
+          );
+          ac.assignedRouteIds = matchingRoutes.map(r => r.id);
+          ac.assignedRouteId = matchingRoutes[0]?.id ?? route.id;
+          ac.routeId = ac.assignedRouteId;
           ac.rotation = undefined;
-          ac.assignedRouteLabel = `${route.originIata} → ${route.destIata}`;
+          ac.assignedRouteLabel = matchingRoutes.map(r => `${r.originIata}→${r.destIata}`).join(' · ');
+          if (options?.isTemporarySubstitute) {
+            const tempSet = new Set(ac.temporarySubstituteRouteIds ?? []);
+            tempSet.add(route.id);
+            ac.temporarySubstituteRouteIds = Array.from(tempSet);
+          } else if (ac.temporarySubstituteRouteIds?.includes(route.id)) {
+            ac.temporarySubstituteRouteIds = ac.temporarySubstituteRouteIds.filter(id => id !== route.id);
+          }
           if (route.cabinOverrides?.[ac.modelId]) {
             applyCabinToAircraft(ac, route.cabinOverrides[ac.modelId]);
           }
           if (ac.status === 'idle') ac.status = 'active';
-          if (ac.status === 'active') route.status = 'active';
+          if (ac.status === 'active') {
+            route.status = 'active';
+            state.routeCoverageAlerts = (state.routeCoverageAlerts ?? []).filter(a => a.routeId !== route.id);
+          }
           ac.utilizationRate = aircraftManager.calculateUtilizationRate(ac, state.routes);
           simulationEngine.evaluateLevels(state);
         });
@@ -674,22 +698,55 @@ export const useGameStore = create<GameStore>()(
         set((state) => {
           const ac = state.fleet.find(a => a.id === aircraftId);
           if (!ac) return;
-          if (ac.assignedRouteId) {
-            const route = state.routes.find(r => r.id === ac.assignedRouteId);
-            if (route) {
-              const nextIds = (route.assignedAircraftIds ?? (route.assignedAircraftId ? [route.assignedAircraftId] : []))
-                .filter(id => id !== aircraftId);
+          for (const route of state.routes) {
+            const ids = route.assignedAircraftIds ?? (route.assignedAircraftId ? [route.assignedAircraftId] : []);
+            if (ids.includes(aircraftId)) {
+              const nextIds = ids.filter(id => id !== aircraftId);
               route.assignedAircraftIds = nextIds;
               route.assignedAircraftId = nextIds[0] ?? null;
               if (nextIds.length === 0) route.status = 'suspended';
             }
           }
+          ac.assignedRouteIds = [];
+          ac.temporarySubstituteRouteIds = [];
           ac.assignedRouteId = null;
           ac.routeId = null;
           ac.rotation = undefined;
           ac.assignedRouteLabel = undefined;
           ac.utilizationRate = 0;
           if (ac.status === 'active') ac.status = 'idle';
+        });
+      },
+
+      unassignAircraftFromRoute(aircraftId, routeId) {
+        set((state) => {
+          const ac = state.fleet.find(a => a.id === aircraftId);
+          const route = state.routes.find(r => r.id === routeId);
+          if (route) {
+            const ids = route.assignedAircraftIds ?? (route.assignedAircraftId ? [route.assignedAircraftId] : []);
+            const nextIds = ids.filter(id => id !== aircraftId);
+            route.assignedAircraftIds = nextIds;
+            route.assignedAircraftId = nextIds[0] ?? null;
+            if (nextIds.length === 0) route.status = 'suspended';
+          }
+          if (ac) {
+            const remaining = state.routes.filter(r =>
+              (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).includes(ac.id)
+            );
+            ac.assignedRouteIds = remaining.map(r => r.id);
+            ac.temporarySubstituteRouteIds = (ac.temporarySubstituteRouteIds ?? []).filter(id => id !== routeId);
+            ac.assignedRouteId = remaining[0]?.id ?? null;
+            ac.routeId = ac.assignedRouteId;
+            if (remaining.length === 0) {
+              ac.rotation = undefined;
+              ac.assignedRouteLabel = undefined;
+              ac.utilizationRate = 0;
+              if (ac.status === 'active') ac.status = 'idle';
+            } else {
+              ac.assignedRouteLabel = remaining.map(r => `${r.originIata}→${r.destIata}`).join(' · ');
+              ac.utilizationRate = aircraftManager.calculateUtilizationRate(ac, state.routes);
+            }
+          }
         });
       },
 
@@ -941,21 +998,25 @@ export const useGameStore = create<GameStore>()(
           for (const acId of validIds) {
             const targetAc = state.fleet.find(a => a.id === acId);
             if (targetAc) {
-              if (targetAc.assignedRouteId) {
-                const prev = state.routes.find(r => r.id === targetAc.assignedRouteId);
-                if (prev) {
-                  const prevIds = (prev.assignedAircraftIds ?? (prev.assignedAircraftId ? [prev.assignedAircraftId] : []))
-                    .filter(id => id !== acId);
-                  prev.assignedAircraftIds = prevIds;
-                  prev.assignedAircraftId = prevIds[0] ?? null;
-                  if (prevIds.length === 0) prev.status = 'suspended';
-                }
-              }
-              targetAc.assignedRouteId = routeId;
-              targetAc.routeId = routeId;
-              targetAc.assignedRouteLabel = finalWaypoints.join(' → ');
+              const existingIds = targetAc.assignedRouteIds?.length
+                ? targetAc.assignedRouteIds
+                : targetAc.assignedRouteId
+                  ? [targetAc.assignedRouteId]
+                  : [];
+              const allRoutes = [...state.routes, newRoute];
+              const nextIds = Array.from(new Set([...existingIds, routeId]));
+              targetAc.assignedRouteIds = nextIds;
+              targetAc.assignedRouteId = nextIds[0];
+              targetAc.routeId = nextIds[0];
+              targetAc.assignedRouteLabel = nextIds
+                .map(id => {
+                  const found = allRoutes.find(r => r.id === id);
+                  return found ? `${found.originIata}→${found.destIata}` : '';
+                })
+                .filter(Boolean)
+                .join(' · ');
               if (targetAc.status === 'idle') targetAc.status = 'active';
-              targetAc.utilizationRate = aircraftManager.calculateUtilizationRate(targetAc, [...state.routes, newRoute]);
+              targetAc.utilizationRate = aircraftManager.calculateUtilizationRate(targetAc, allRoutes);
             }
           }
 
@@ -983,17 +1044,26 @@ export const useGameStore = create<GameStore>()(
           const acIds = route.assignedAircraftIds?.length
             ? route.assignedAircraftIds
             : route.assignedAircraftId ? [route.assignedAircraftId] : [];
+          state.routes = state.routes.filter(r => r.id !== routeId);
           for (const acId of acIds) {
             const ac = state.fleet.find(a => a.id === acId);
             if (ac) {
-              ac.assignedRouteId = null;
-              ac.routeId = null;
-              ac.assignedRouteLabel = undefined;
-              ac.utilizationRate = 0;
-              if (ac.status === 'active') ac.status = 'idle';
+              const remaining = state.routes.filter(r =>
+                (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).includes(ac.id)
+              );
+              ac.assignedRouteIds = remaining.map(r => r.id);
+              ac.assignedRouteId = remaining[0]?.id ?? null;
+              ac.routeId = ac.assignedRouteId;
+              if (remaining.length === 0) {
+                ac.assignedRouteLabel = undefined;
+                ac.utilizationRate = 0;
+                if (ac.status === 'active') ac.status = 'idle';
+              } else {
+                ac.assignedRouteLabel = remaining.map(r => `${r.originIata}→${r.destIata}`).join(' · ');
+                ac.utilizationRate = aircraftManager.calculateUtilizationRate(ac, state.routes);
+              }
             }
           }
-          state.routes = state.routes.filter(r => r.id !== routeId);
         });
       },
 
@@ -1364,6 +1434,18 @@ export const useGameStore = create<GameStore>()(
       dismissLevelUp(id) {
         set((state) => {
           state.pendingLevelUps = state.pendingLevelUps.filter(ev => ev.id !== id);
+        });
+      },
+
+      dismissRouteCoverageAlerts() {
+        set((state) => {
+          state.routeCoverageAlerts = [];
+        });
+      },
+
+      dismissScenarioPopup() {
+        set((state) => {
+          state.pendingScenarioPopup = null;
         });
       },
 

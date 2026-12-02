@@ -22,8 +22,8 @@ export function Card({ className, children, hover, onClick, glow = 'none' }: Car
     <div
       onClick={onClick}
       className={cn(
-        'bg-[#111827] border border-[#1e293b] rounded-xl transition-all duration-200',
-        hover && 'hover:border-[#2d3f5e] hover:shadow-lg cursor-pointer',
+        'bg-[var(--bg-card)] border border-[var(--border)] rounded-2xl transition-all duration-200 shadow-[0_8px_30px_rgba(3,9,24,0.35)]',
+        hover && 'hover:border-[#3b82f6]/50 hover:shadow-[0_12px_36px_rgba(30,78,216,0.18)] cursor-pointer',
         glow !== 'none' && glowMap[glow],
         className
       )}
@@ -39,7 +39,7 @@ interface CardHeaderProps {
 }
 export function CardHeader({ className, children }: CardHeaderProps) {
   return (
-    <div className={cn('px-5 py-4 border-b border-[#1e293b] flex items-center justify-between', className)}>
+    <div className={cn('px-5 py-4 border-b border-[var(--border)] flex items-center justify-between gap-2', className)}>
       {children}
     </div>
   );
@@ -60,8 +60,8 @@ interface CardTitleProps {
 }
 export function CardTitle({ className, children, icon }: CardTitleProps) {
   return (
-    <div className={cn('flex items-center gap-2 text-sm font-semibold text-slate-200', className)}>
-      {icon && <span className="text-slate-400">{icon}</span>}
+    <div className={cn('flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]', className)}>
+      {icon && <span className="text-[var(--text-secondary)]">{icon}</span>}
       {children}
     </div>
   );

@@ -38,13 +38,15 @@ export function airportsBySize(size: AirportSize): Airport[] {
 export function searchAirports(
   query: string,
   limit = 60,
-  excludeIata?: string
+  excludeIata?: string,
+  filter?: (airport: Airport) => boolean
 ): Airport[] {
   const q = query.trim().toLowerCase();
   if (!q) {
     const res: Airport[] = [];
     for (const a of airports) {
       if (excludeIata && a.iata === excludeIata) continue;
+      if (filter && !filter(a)) continue;
       res.push(a);
       if (res.length >= limit) break;
     }
@@ -58,6 +60,7 @@ export function searchAirports(
 
   for (const a of airports) {
     if (excludeIata && a.iata === excludeIata) continue;
+    if (filter && !filter(a)) continue;
     if (a.iata === qUpper || a.icao === qUpper) {
       exactCode.push(a);
     } else if (a.city.toLowerCase().startsWith(q)) {

@@ -104,10 +104,10 @@ export default function WorldMap({
   const startOpenRouteFrom = useUIStore((s) => s.startOpenRouteFrom);
   const language = useUIStore((s) => s.language);
 
-  const simRef = useRef({ isPaused, isRunning, gameSpeed });
+  const simRef = useRef({ isPaused, isRunning, gameSpeed, gameDate });
   useEffect(() => {
-    simRef.current = { isPaused, isRunning, gameSpeed };
-  }, [isPaused, isRunning, gameSpeed]);
+    simRef.current = { isPaused, isRunning, gameSpeed, gameDate };
+  }, [isPaused, isRunning, gameSpeed, gameDate]);
 
   const trackerOptsRef = useRef({ showCallsigns, followAircraftKey, onSelectAircraft, onFollowStop });
   useEffect(() => {
@@ -276,7 +276,7 @@ export default function WorldMap({
     if (!showPlayerRoutes) return;
 
     const fleetMap = new Map(fleet.map(a => [a.id, a]));
-    const dayOfWeek = new Date(gameDate).getDay();
+    const initialDow = new Date(simRef.current.gameDate).getDay();
     const isId = language === 'id';
 
     const popupBg = isLightMap ? '#ffffff' : '#0d1529';
@@ -294,7 +294,8 @@ export default function WorldMap({
       rotEl: HTMLElement | null;
       svgPathEl: SVGPathElement | null;
       labelEl: HTMLElement | null;
-      trips: ScheduledRoundTrip[];
+      tripsByDow: Map<number, ScheduledRoundTrip[]>;
+      fallbackTrip?: ScheduledRoundTrip;
       routeProfit: number;
       routeRevenue: number;
       routeExpenses: number;
@@ -307,7 +308,11 @@ export default function WorldMap({
     }
 
     const activePlanes: AnimatedPlane[] = [];
-    const runwaySchedules = resolveRunwaySchedules(routes, fleet, AIRPORTS_BY_IATA, dayOfWeek, true);
+    // Precompute real-time schedules for all 7 days of the week (0..6) so midnight rollover never destroys markers or drops overnight flights
+    const runwaySchedulesByDow = new Map<number, ReturnType<typeof resolveRunwaySchedules>>();
+    for (let d = 0; d < 7; d++) {
+      runwaySchedulesByDow.set(d, resolveRunwaySchedules(routes, fleet, AIRPORTS_BY_IATA, d, false));
+    }
 
     routes.forEach((route) => {
       const origin = AIRPORTS_BY_IATA[route.originIata];
@@ -406,18 +411,34 @@ export default function WorldMap({
 
       if (activeFleet.length === 0) return;
 
-      const schedule = runwaySchedules.get(route.id) ?? generateRouteSchedule(route, activeFleet, dayOfWeek, true);
-      const tripsByAircraft = new Map<string, ScheduledRoundTrip[]>();
-      for (const trip of schedule.roundTrips) {
-        const key = trip.aircraftId ?? `${route.id}-default`;
-        const arr = tripsByAircraft.get(key) ?? [];
-        arr.push(trip);
-        tripsByAircraft.set(key, arr);
+      const tripsByDowAndAc = new Map<number, Map<string, ScheduledRoundTrip[]>>();
+      for (let d = 0; d < 7; d++) {
+        const schedule = runwaySchedulesByDow.get(d)?.get(route.id) ?? generateRouteSchedule(route, activeFleet, d, false);
+        const byAc = new Map<string, ScheduledRoundTrip[]>();
+        for (const trip of schedule.roundTrips) {
+          const acKey = trip.aircraftId ?? `${route.id}-default`;
+          const arr = byAc.get(acKey) ?? [];
+          arr.push(trip);
+          byAc.set(acKey, arr);
+        }
+        tripsByDowAndAc.set(d, byAc);
       }
+      const previewSchedule = generateRouteSchedule(route, activeFleet, initialDow, true);
 
       activeFleet.forEach((ac) => {
-        const acTrips = tripsByAircraft.get(ac.id);
-        if (!acTrips || acTrips.length === 0) return;
+        const tripsByDow = new Map<number, ScheduledRoundTrip[]>();
+        let firstAvailableTrip: ScheduledRoundTrip | undefined;
+        for (let d = 0; d < 7; d++) {
+          const dayTrips = tripsByDowAndAc.get(d)?.get(ac.id) ?? [];
+          tripsByDow.set(d, dayTrips);
+          if (!firstAvailableTrip && dayTrips.length > 0) {
+            firstAvailableTrip = dayTrips[0];
+          }
+        }
+        const fallbackTrip =
+          firstAvailableTrip ??
+          previewSchedule.roundTrips.find((t) => (t.aircraftId ?? `${route.id}-default`) === ac.id);
+        if (!fallbackTrip) return;
 
         // Also compute & draw individual directional segment arcs for aircraft-specific multi-leg rotations
         const acLegPoints = new Map(legPoints);
@@ -509,7 +530,13 @@ export default function WorldMap({
         };
 
         const initFrac = sampleDayFraction(simRef.current.isPaused, simRef.current.isRunning, simRef.current.gameSpeed, GAME_CONFIG.realSecondsPerGameDay);
-        const initTel = evaluateAircraftLiveState(acTrips, initFrac * 24)!;
+        const initPrevDow = (initialDow + 6) % 7;
+        const initTel = evaluateAircraftLiveState(
+          tripsByDow.get(initialDow) ?? [],
+          initFrac * 24,
+          tripsByDow.get(initPrevDow) ?? [],
+          fallbackTrip
+        )!;
         const planeMarker = L.marker(points[0], { icon, interactive: true, zIndexOffset: 500 });
         const trailLine = L.polyline([], {
           color: isLightMap ? '#0284c7' : '#38bdf8',
@@ -540,7 +567,8 @@ export default function WorldMap({
           rotEl,
           svgPathEl,
           labelEl,
-          trips: acTrips,
+          tripsByDow,
+          fallbackTrip,
           routeProfit: route.monthlyProfit,
           routeRevenue: route.monthlyRevenue,
           routeExpenses: route.monthlyExpenses,
@@ -573,15 +601,22 @@ export default function WorldMap({
     let lastFollowPanMs = 0;
 
     const animate = (now: number) => {
-      const { isPaused: paused, isRunning: running, gameSpeed: speed } = simRef.current;
+      const { isPaused: paused, isRunning: running, gameSpeed: speed, gameDate: activeGameDate } = simRef.current;
       const { showCallsigns: displayLabels, followAircraftKey: followKey } = trackerOptsRef.current;
       const dayFrac = sampleDayFraction(paused, running, speed, GAME_CONFIG.realSecondsPerGameDay);
       const currentHour = dayFrac * 24;
+      const activeDow = new Date(activeGameDate).getDay();
+      const prevDow = (activeDow + 6) % 7;
       const shouldSyncPopups = now - lastPopupSyncMs > 450;
       if (shouldSyncPopups) lastPopupSyncMs = now;
 
       for (const p of activePlanes) {
-        const tel = evaluateAircraftLiveState(p.trips, currentHour);
+        const tel = evaluateAircraftLiveState(
+          p.tripsByDow.get(activeDow) ?? [],
+          currentHour,
+          p.tripsByDow.get(prevDow) ?? [],
+          p.fallbackTrip
+        );
         if (!tel) continue;
         p.lastTel = tel;
 
@@ -660,7 +695,7 @@ export default function WorldMap({
     frameId = requestAnimationFrame(animate);
 
     return () => cancelAnimationFrame(frameId);
-  }, [showPlayerRoutes, routes, fleet, gameDate, isLightMap, language]);
+  }, [showPlayerRoutes, routes, fleet, isLightMap, language]);
 
   // Focus selected aircraft from Live Radar
   useEffect(() => {

@@ -2,6 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   swcMinify: true,
+  experimental: {
+    instrumentationHook: true,
+  },
   webpack: (config) => {
     // Fix for leaflet SSR issues
     config.resolve.fallback = {

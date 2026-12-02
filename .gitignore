@@ -43,6 +43,14 @@ coverage/
 
 # Local Auth & Cloud Saves
 .data/
+src/.data/
+**/.data/
+**/.auth-secret
+users.json
+saves/
 
 # Misc
 *.log
+
+.vercel
+.env*

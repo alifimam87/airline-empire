@@ -1,40 +1,52 @@
 // src/lib/server/session.ts
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import type { NextResponse } from 'next/server';
 
 export const SESSION_COOKIE_NAME = 'ae_session';
 export const OAUTH_STATE_COOKIE_NAME = 'ae_oauth_state';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+const MIN_AUTH_SECRET_LENGTH = 32;
+const SCRYPT_OPTIONS: crypto.ScryptOptions = { N: 16384, r: 8, p: 1 };
 
-function getDataDir(): string {
-  const dir = process.env.VERCEL
-    ? path.join('/tmp', 'airline-empire-data')
-    : path.join(process.cwd(), '.data');
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+function isSecureEnvironment(): boolean {
+  return (
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.VERCEL) ||
+    (process.env.NEXT_PUBLIC_APP_URL?.startsWith('https://') ?? false)
+  );
+}
+
+/**
+ * Validate AUTH_SECRET at server startup (fails fast in production if missing or too short).
+ */
+export function validateAuthConfig(): void {
+  if (process.env.NEXT_PHASE === 'phase-production-build') {
+    return;
   }
-  return dir;
+  if (process.env.NODE_ENV === 'production') {
+    const secret = process.env.AUTH_SECRET?.trim() ?? '';
+    if (secret.length < MIN_AUTH_SECRET_LENGTH) {
+      throw new Error(
+        'FATAL: Environment variable AUTH_SECRET wajib diisi di production (minimal 32 karakter acak). Server dihentikan.'
+      );
+    }
+  }
 }
 
 function getAuthSecret(): string {
-  if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
-    return process.env.AUTH_SECRET;
+  const secret = process.env.AUTH_SECRET?.trim() ?? '';
+  if (secret.length < MIN_AUTH_SECRET_LENGTH) {
+    throw new Error(
+      'AUTH_SECRET tidak valid atau belum diatur (minimal 32 karakter acak).'
+    );
   }
-  const secretFile = path.join(getDataDir(), '.auth-secret');
-  if (fs.existsSync(secretFile)) {
-    return fs.readFileSync(secretFile, 'utf8').trim();
-  }
-  const generated = crypto.randomBytes(32).toString('hex');
-  fs.writeFileSync(secretFile, generated, 'utf8');
-  return generated;
+  return secret;
 }
 
 /** Hash a plaintext password with a random 16-byte salt using scrypt. */
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64, SCRYPT_OPTIONS).toString('hex');
   return `${salt}:${derived}`;
 }
 
@@ -42,7 +54,7 @@ export function hashPassword(password: string): string {
 export function verifyPassword(password: string, storedHash: string): boolean {
   const [salt, keyHex] = storedHash.split(':');
   if (!salt || !keyHex) return false;
-  const derived = crypto.scryptSync(password, salt, 64);
+  const derived = crypto.scryptSync(password, salt, 64, SCRYPT_OPTIONS);
   const keyBuf = Buffer.from(keyHex, 'hex');
   if (derived.length !== keyBuf.length) return false;
   return crypto.timingSafeEqual(derived, keyBuf);
@@ -65,7 +77,12 @@ export function verifySessionToken(token: string | undefined): string | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payloadB64, sig] = parts;
-  const expected = signPayload(payloadB64);
+  let expected: string;
+  try {
+    expected = signPayload(payloadB64);
+  } catch {
+    return null;
+  }
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expected);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
@@ -83,26 +100,29 @@ export function verifySessionToken(token: string | undefined): string | null {
   }
 }
 
-/** Attach signed HttpOnly session cookie to a NextResponse. */
-export function attachSessionCookie(res: NextResponse, userId: string): void {
-  res.cookies.set(SESSION_COOKIE_NAME, createSessionToken(userId), {
+export function getAuthCookieOptions(maxAgeSeconds: number) {
+  return {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_APP_URL?.startsWith('https://') === true,
+    secure: isSecureEnvironment(),
+    sameSite: 'lax' as const,
     path: '/',
-    maxAge: SESSION_TTL_MS / 1000,
-  });
+    maxAge: maxAgeSeconds,
+  };
+}
+
+/** Attach signed HttpOnly/Secure/SameSite=Lax session cookie to a NextResponse. */
+export function attachSessionCookie(res: NextResponse, userId: string): void {
+  res.cookies.set(
+    SESSION_COOKIE_NAME,
+    createSessionToken(userId),
+    getAuthCookieOptions(SESSION_TTL_MS / 1000)
+  );
 }
 
 export function clearSessionCookie(res: NextResponse): void {
-  res.cookies.set(SESSION_COOKIE_NAME, '', {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 0,
-  });
+  res.cookies.set(SESSION_COOKIE_NAME, '', getAuthCookieOptions(0));
 }
 
 export function isGoogleOAuthConfigured(): boolean {
-  return Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim());
+  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 }

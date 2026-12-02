@@ -2,9 +2,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { registerWithEmail, toPublicUser } from '@/lib/server/authStore';
 import { attachSessionCookie } from '@/lib/server/session';
+import { checkRateLimit, getClientIp } from '@/lib/server/rateLimit';
+
+const WINDOW_MS = 15 * 60 * 1000;
+const MAX_REGISTRATIONS_PER_IP = 5;
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const limit = checkRateLimit(`register:ip:${ip}`, MAX_REGISTRATIONS_PER_IP, WINDOW_MS);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: 'TOO_MANY_REQUESTS', retryAfterSec: limit.retryAfterSec },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } }
+      );
+    }
+
     const body = (await req.json()) as { name?: string; email?: string; password?: string };
     const name = (body.name ?? '').trim();
     const email = (body.email ?? '').trim().toLowerCase();

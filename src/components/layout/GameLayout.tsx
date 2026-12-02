@@ -6,6 +6,8 @@ import TopBar from './TopBar';
 import NotificationPanel from './NotificationPanel';
 import SaveLoadModal from './SaveLoadModal';
 import LevelUpToast from './LevelUpToast';
+import RouteCoverageAlertModal from '../routes/RouteCoverageAlertModal';
+import WorldScenarioModal from '../dashboard/WorldScenarioModal';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { useTranslation } from '../../lib/i18n';
@@ -59,7 +61,7 @@ export default function GameLayout() {
   };
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#0a0f1e] aviation-grid">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#081126] aviation-grid">
       <Sidebar
         activeScreen={currentView}
         onNavigate={setView}
@@ -106,6 +108,8 @@ export default function GameLayout() {
       />
 
       <LevelUpToast />
+      <RouteCoverageAlertModal />
+      <WorldScenarioModal />
     </div>
   );
 }

@@ -71,10 +71,15 @@ function getLegFlightStatus(
   prevLeg: ScheduledFlightLeg | null,
   dayOffset: number,
   currentHour: number,
-  isId: boolean
+  isId: boolean,
+  aircraftStatus?: string
 ) {
-  let status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended' = 'on_time';
-  if (routeStatus !== 'active') {
+  let status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended' | 'maintenance' | 'grounded' = 'on_time';
+  if (aircraftStatus === 'maintenance') {
+    status = 'maintenance';
+  } else if (aircraftStatus === 'grounded') {
+    status = 'grounded';
+  } else if (routeStatus !== 'active') {
     status = 'suspended';
   } else if (dayOffset === 0) {
     const inFlight =
@@ -89,15 +94,19 @@ function getLegFlightStatus(
     }
   }
 
-  const badge = status === 'in_flight'
-    ? { label: isId ? 'Terbang' : 'In Flight', cls: 'bg-sky-600/20 border-sky-500/50 text-sky-300', dot: 'bg-sky-400 animate-pulse' }
-    : status === 'completed'
-      ? { label: isId ? 'Selesai' : 'Arrived', cls: 'bg-emerald-700/25 border-emerald-600/40 text-emerald-300', dot: 'bg-emerald-400' }
-      : status === 'turnaround'
-        ? { label: 'Turnaround', cls: 'bg-amber-600/20 border-amber-500/40 text-amber-300', dot: 'bg-amber-400' }
-        : status === 'suspended'
-          ? { label: isId ? 'Ditangguhkan' : 'Suspended', cls: 'bg-red-700/25 border-red-600/40 text-red-300', dot: 'bg-red-400' }
-          : { label: isId ? 'Tepat Waktu' : 'On Time', cls: 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300', dot: 'bg-emerald-400' };
+  const badge = status === 'maintenance'
+    ? { label: 'Maintenance', cls: 'bg-amber-600/20 border-amber-500/40 text-amber-300', dot: 'bg-amber-400' }
+    : status === 'grounded'
+      ? { label: 'Grounded', cls: 'bg-red-700/25 border-red-600/40 text-red-300', dot: 'bg-red-400' }
+      : status === 'in_flight'
+        ? { label: isId ? 'Terbang' : 'In Flight', cls: 'bg-sky-600/20 border-sky-500/50 text-sky-300', dot: 'bg-sky-400 animate-pulse' }
+        : status === 'completed'
+          ? { label: isId ? 'Selesai' : 'Arrived', cls: 'bg-emerald-700/25 border-emerald-600/40 text-emerald-300', dot: 'bg-emerald-400' }
+          : status === 'turnaround'
+            ? { label: 'Turnaround', cls: 'bg-amber-600/20 border-amber-500/40 text-amber-300', dot: 'bg-amber-400' }
+            : status === 'suspended'
+              ? { label: isId ? 'Ditangguhkan' : 'Suspended', cls: 'bg-red-700/25 border-red-600/40 text-red-300', dot: 'bg-red-400' }
+              : { label: isId ? 'Tepat Waktu' : 'On Time', cls: 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300', dot: 'bg-emerald-400' };
 
   return { status, badge };
 }
@@ -204,7 +213,7 @@ export function FlightScheduleScreen() {
       route: Route;
       leg: ScheduledFlightLeg;
       trip: ScheduledRoundTrip;
-      status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended';
+      status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended' | 'maintenance' | 'grounded';
       badge: { label: string; cls: string; dot: string };
       eventHour: number;
       movementType: 'departure' | 'arrival';
@@ -214,13 +223,14 @@ export function FlightScheduleScreen() {
       const sched = resolvedSchedules.get(route.id);
       if (!sched) continue;
       for (const trip of sched.roundTrips) {
+        const tripAc = trip.aircraftId ? fleet.find(a => a.id === trip.aircraftId) : undefined;
         const tripLegs = trip.legs?.length ? trip.legs : [trip.outbound, trip.returnLeg];
         for (let idx = 0; idx < tripLegs.length; idx++) {
           const leg = tripLegs[idx];
           const prevLeg = idx > 0 ? tripLegs[idx - 1] : null;
           const matchesDep = effectiveAirportCode === 'ALL' || leg.fromIata === effectiveAirportCode;
           const matchesArr = effectiveAirportCode !== 'ALL' && leg.toIata === effectiveAirportCode;
-          const { status, badge } = getLegFlightStatus(route.status, leg, prevLeg, dayOffset, currentHour, isId);
+          const { status, badge } = getLegFlightStatus(route.status, leg, prevLeg, dayOffset, currentHour, isId, tripAc?.status);
 
           if (matchesDep && airportDirFilter !== 'arrivals') {
             rows.push({ route, leg, trip, status, badge, eventHour: leg.departHour, movementType: 'departure' });
@@ -286,34 +296,17 @@ export function FlightScheduleScreen() {
   interface FlatFlightRow {
     leg: ScheduledFlightLeg;
     trip: ScheduledRoundTrip;
-    status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended';
+    status: 'in_flight' | 'completed' | 'turnaround' | 'on_time' | 'suspended' | 'maintenance' | 'grounded';
   }
 
   const flightRows: FlatFlightRow[] = [];
   for (const trip of schedule.roundTrips) {
+    const tripAc = trip.aircraftId ? fleet.find(a => a.id === trip.aircraftId) : undefined;
     const tripLegs = trip.legs?.length ? trip.legs : [trip.outbound, trip.returnLeg];
     for (let idx = 0; idx < tripLegs.length; idx++) {
       const leg = tripLegs[idx];
       const prevLeg = idx > 0 ? tripLegs[idx - 1] : null;
-      let status: FlatFlightRow['status'] = 'on_time';
-      if (activeRoute.status !== 'active') {
-        status = 'suspended';
-      } else if (dayOffset === 0) {
-        const inFlight =
-          (currentHour >= leg.departHour && currentHour < leg.arriveHour) ||
-          (currentHour + 24 >= leg.departHour && currentHour + 24 < leg.arriveHour);
-        if (inFlight) {
-          status = 'in_flight';
-        } else if (
-          prevLeg &&
-          currentHour >= prevLeg.arriveHour &&
-          currentHour < leg.departHour
-        ) {
-          status = 'turnaround';
-        } else if (currentHour >= leg.arriveHour) {
-          status = 'completed';
-        }
-      }
+      const { status } = getLegFlightStatus(activeRoute.status, leg, prevLeg, dayOffset, currentHour, isId, tripAc?.status);
       flightRows.push({ leg, trip, status });
     }
   }
@@ -915,15 +908,19 @@ export function FlightScheduleScreen() {
                 {flightRows.map(({ leg, trip, status }) => {
                   const dep = formatHourHHMM(leg.departHour);
                   const arr = formatHourHHMM(leg.arriveHour);
-                  const statusBadge = status === 'in_flight'
-                    ? { label: isId ? 'Terbang' : 'In Flight', cls: 'bg-sky-600/20 border-sky-500/50 text-sky-300', dot: 'bg-sky-400 animate-pulse' }
-                    : status === 'completed'
-                      ? { label: isId ? 'Selesai' : 'Arrived', cls: 'bg-emerald-700/25 border-emerald-600/40 text-emerald-300', dot: 'bg-emerald-400' }
-                      : status === 'turnaround'
-                        ? { label: 'Turnaround', cls: 'bg-amber-600/20 border-amber-500/40 text-amber-300', dot: 'bg-amber-400' }
-                        : status === 'suspended'
-                          ? { label: isId ? 'Ditangguhkan' : 'Suspended', cls: 'bg-red-700/25 border-red-600/40 text-red-300', dot: 'bg-red-400' }
-                          : { label: isId ? 'Tepat Waktu' : 'On Time', cls: 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300', dot: 'bg-emerald-400' };
+                  const statusBadge = status === 'maintenance'
+                    ? { label: 'Maintenance', cls: 'bg-amber-600/20 border-amber-500/40 text-amber-300', dot: 'bg-amber-400' }
+                    : status === 'grounded'
+                      ? { label: 'Grounded', cls: 'bg-red-700/25 border-red-600/40 text-red-300', dot: 'bg-red-400' }
+                      : status === 'in_flight'
+                        ? { label: isId ? 'Terbang' : 'In Flight', cls: 'bg-sky-600/20 border-sky-500/50 text-sky-300', dot: 'bg-sky-400 animate-pulse' }
+                        : status === 'completed'
+                          ? { label: isId ? 'Selesai' : 'Arrived', cls: 'bg-emerald-700/25 border-emerald-600/40 text-emerald-300', dot: 'bg-emerald-400' }
+                          : status === 'turnaround'
+                            ? { label: 'Turnaround', cls: 'bg-amber-600/20 border-amber-500/40 text-amber-300', dot: 'bg-amber-400' }
+                            : status === 'suspended'
+                              ? { label: isId ? 'Ditangguhkan' : 'Suspended', cls: 'bg-red-700/25 border-red-600/40 text-red-300', dot: 'bg-red-400' }
+                              : { label: isId ? 'Tepat Waktu' : 'On Time', cls: 'bg-emerald-600/20 border-emerald-500/40 text-emerald-300', dot: 'bg-emerald-400' };
 
                   return (
                     <tr

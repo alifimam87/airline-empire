@@ -15,9 +15,11 @@ import {
 } from 'lucide-react';
 import type { ActiveView } from '../../store/uiStore';
 import { useGameStore } from '../../store/gameStore';
+import { useAuthStore } from '../../store/authStore';
 import { useFinancials } from '../../hooks/useFinancials';
 import { formatCurrency } from '../../lib/utils';
 import { STAGE_REQUIREMENTS } from '../../data/gameConfig';
+import { getLevelProgressSnapshot } from '../../engine/LevelSystem';
 import { useTranslation } from '../../lib/i18n';
 
 interface SidebarProps {
@@ -28,16 +30,23 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ activeScreen, onNavigate, mobileOpen = false, onCloseMobile }: SidebarProps) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const isId = language === 'id';
   const airline = useGameStore((s) => s.airline);
   const fleet = useGameStore((s) => s.fleet);
   const routes = useGameStore((s) => s.routes);
   const competitors = useGameStore((s) => s.competitors);
   const gameStage = useGameStore((s) => s.gameStage);
   const playerLevel = useGameStore((s) => s.playerLevel ?? 1);
+  const playerXp = useGameStore((s) => s.playerXp ?? 0);
+  const totalXpEarned = useGameStore((s) => s.totalXpEarned ?? 0);
   const cash = useGameStore((s) => s.cash);
+  const user = useAuthStore((s) => s.user);
+  const localAvatarUrl = useAuthStore((s) => s.localAvatarUrl);
+  const avatarUrl = user?.avatarUrl || localAvatarUrl;
   const { netProfit } = useFinancials();
 
+  const levelSnap = getLevelProgressSnapshot(playerLevel, playerXp, totalXpEarned);
   const stageLabel = STAGE_REQUIREMENTS.find(s => s.stage === gameStage)?.label ?? 'Startup Airline';
 
   const NAV_ITEMS: { id: ActiveView; label: string; icon: React.ElementType; badge?: string }[] = [
@@ -53,34 +62,45 @@ export default function Sidebar({ activeScreen, onNavigate, mobileOpen = false, 
   ];
 
   const sidebarContent = (
-    <aside className="w-[260px] flex-shrink-0 h-full flex flex-col bg-[#0d1529] border-r border-[#1e293b] relative overflow-hidden">
+    <aside className="w-[260px] flex-shrink-0 h-full flex flex-col bg-[#0A1328] border-r border-[#1E2D4F] relative overflow-hidden">
       <div
-        className="absolute top-0 left-0 right-0 h-32 pointer-events-none"
-        style={{ background: 'radial-gradient(ellipse at 50% 0%, rgba(59,130,246,0.12) 0%, transparent 70%)' }}
+        className="absolute top-0 left-0 right-0 h-44 pointer-events-none"
+        style={{ background: 'radial-gradient(ellipse at 50% 0%, rgba(37,99,235,0.18) 0%, transparent 72%)' }}
       />
 
-      {/* Airline Header */}
-      <div className="relative px-5 pt-5 pb-4 border-b border-[#1e293b]">
+      {/* Brand + CEO Profile + Level Bar */}
+      <div className="relative px-4 pt-5 pb-4 border-b border-[#1E2D4F] space-y-3.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 text-white font-bold text-sm shadow-lg"
-              style={{ background: `linear-gradient(135deg, ${airline?.logoColor ?? '#3b82f6'}, #06b6d4)` }}
+              className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 text-white font-bold text-sm shadow-[0_8px_22px_rgba(30,78,216,0.45)] border border-white/15 overflow-hidden"
+              style={{ background: `linear-gradient(135deg, ${airline?.logoColor ?? '#2563EB'}, #1E4ED8)` }}
             >
-              {airline?.iataCode ?? 'AE'}
+              {airline?.logoUrl ? (
+                <img src={airline.logoUrl} alt={airline.name} className="w-full h-full object-cover" />
+              ) : (
+                airline?.iataCode ?? 'AE'
+              )}
             </div>
             <div className="min-w-0">
-              <h1 className="text-[#e2e8f0] font-bold text-sm truncate leading-tight">
-                {airline?.name ?? 'Airline Empire'}
+              <h1 className="text-[#f1f5f9] font-extrabold text-sm tracking-tight truncate leading-tight">
+                {airline?.name ?? 'AIRLINE EMPIRE'}
               </h1>
-              <p className="text-[#64748b] text-xs mt-0.5">Hub: {airline?.hubIata ?? '—'}</p>
+              <p className="text-[#94a3b8] text-[11px] mt-0.5 truncate flex items-center gap-1.5">
+                {avatarUrl && (
+                  <img src={avatarUrl} alt="CEO" className="w-3.5 h-3.5 rounded-full object-cover border border-white/20 shrink-0" />
+                )}
+                <span className="truncate">
+                  {user ? `${user.name.split(' ')[0]} · CEO` : `CEO · Hub ${airline?.hubIata ?? '—'}`}
+                </span>
+              </p>
             </div>
           </div>
           {onCloseMobile && (
             <button
               type="button"
               onClick={onCloseMobile}
-              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#1a2235]"
+              className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#172546]"
               aria-label="Close navigation"
             >
               <X className="w-4 h-4" />
@@ -88,20 +108,30 @@ export default function Sidebar({ activeScreen, onNavigate, mobileOpen = false, 
           )}
         </div>
 
-        <div className="mt-3 flex items-center gap-2 flex-wrap">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#1a2235] border border-[#2d3f5e] text-[#3b82f6]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#3b82f6] animate-pulse" />
+        {/* Level & Stage Pill Bar */}
+        <div className="rounded-xl bg-[#0F1B36]/90 border border-[#1E2D4F] p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-bold text-slate-200 flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FBBF24]" />
+              Level {levelSnap.level}
+            </span>
+            <span className="font-mono font-bold text-[#60A5FA]">{levelSnap.percent}%</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[#081126] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#1E4ED8] via-[#3B82F6] to-[#60A5FA] transition-all duration-300"
+              style={{ width: `${Math.max(4, levelSnap.percent)}%` }}
+            />
+          </div>
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider truncate">
             {stageLabel}
-          </span>
-          <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-bold bg-blue-900/30 border border-blue-700/50 text-sky-300 font-mono">
-            Lv.{playerLevel}/50
-          </span>
+          </p>
         </div>
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
-        <p className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-widest text-[#475569]">
+      <nav className="flex-1 overflow-y-auto px-3 py-3.5 space-y-1">
+        <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-widest text-[#64748b]">
           {t('navOperations')}
         </p>
 
@@ -117,54 +147,60 @@ export default function Sidebar({ activeScreen, onNavigate, mobileOpen = false, 
                 onCloseMobile?.();
               }}
               className={`
-                w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium
+                w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold
                 group relative transition-all duration-150
                 ${
                   active
-                    ? 'bg-[#1a2235] text-[#e2e8f0] border border-[#2d3f5e]'
-                    : 'text-[#94a3b8] hover:bg-[#1a2235] hover:text-[#e2e8f0] border border-transparent'
+                    ? 'bg-gradient-to-r from-[#1E4ED8] to-[#2563EB] text-white shadow-[0_6px_18px_rgba(37,99,235,0.38)]'
+                    : 'text-[#94a3b8] hover:bg-[#14203B] hover:text-[#f1f5f9]'
                 }
               `}
             >
-              {active && (
-                <span
-                  className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-r-full"
-                  style={{ background: 'linear-gradient(to bottom, #3b82f6, #06b6d4)' }}
-                />
-              )}
               <Icon
-                className={`w-4 h-4 flex-shrink-0 ${active ? 'text-[#3b82f6]' : 'text-[#475569] group-hover:text-[#94a3b8]'}`}
-                strokeWidth={active ? 2.5 : 2}
+                className={`w-4 h-4 flex-shrink-0 ${active ? 'text-white' : 'text-[#64748b] group-hover:text-[#60A5FA]'}`}
+                strokeWidth={active ? 2.4 : 2}
               />
               <span className="flex-1 text-left truncate">{item.label}</span>
               {item.badge !== undefined && (
                 <span
                   className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[20px] text-center ${
-                    active ? 'bg-[#3b82f6]/20 text-[#3b82f6]' : 'bg-[#1e293b] text-[#64748b]'
+                    active ? 'bg-white/20 text-white' : 'bg-[#14203B] text-[#94a3b8]'
                   }`}
                 >
                   {item.badge}
                 </span>
               )}
-              {active && <ChevronRight className="w-3 h-3 text-[#3b82f6]" />}
+              {active && <ChevronRight className="w-3.5 h-3.5 text-white/80" />}
             </button>
           );
         })}
       </nav>
 
-      {/* Cash Footer */}
-      <div className="px-4 py-4 border-t border-[#1e293b]">
-        <div className="rounded-xl p-3.5 bg-[#111827] border border-[#1e293b]">
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-[#475569] mb-1">
-            {t('cashBalance')}
-          </p>
-          <p className={`text-xl font-bold font-mono ${cash >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-            {formatCurrency(cash, 'USD', true)}
-          </p>
-          <div className={`mt-1.5 flex items-center gap-1 text-xs font-mono ${netProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-            <span>{netProfit >= 0 ? '▲' : '▼'}</span>
-            <span>{netProfit >= 0 ? '+' : ''}{formatCurrency(netProfit, 'USD', true)}/mo</span>
+      {/* Cash Footer with Sparkline */}
+      <div className="px-4 py-3.5 border-t border-[#1E2D4F]">
+        <div className="rounded-xl p-3.5 bg-[#0F1B36]/90 border border-[#1E2D4F] relative overflow-hidden">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-[#64748b] mb-0.5">
+                {isId ? 'Total Saldo' : t('cashBalance')}
+              </p>
+              <p className={`text-lg font-extrabold font-mono tracking-tight ${cash >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                {formatCurrency(cash, 'USD', true)}
+              </p>
+            </div>
+            <span className={`text-[11px] font-mono font-bold px-1.5 py-0.5 rounded ${netProfit >= 0 ? 'bg-emerald-950/60 text-emerald-400' : 'bg-red-950/60 text-red-400'}`}>
+              {netProfit >= 0 ? '+' : ''}{formatCurrency(netProfit, 'USD', true)}
+            </span>
           </div>
+          <svg viewBox="0 0 180 26" className="w-full h-6 mt-1.5 overflow-visible">
+            <path
+              d={netProfit >= 0 ? 'M0,22 Q35,18 65,19 T120,10 T180,3' : 'M0,6 Q40,10 80,14 T135,19 T180,23'}
+              fill="none"
+              stroke={netProfit >= 0 ? '#34d399' : '#f87171'}
+              strokeWidth="2"
+              strokeLinecap="round"
+            />
+          </svg>
         </div>
       </div>
     </aside>
@@ -172,12 +208,10 @@ export default function Sidebar({ activeScreen, onNavigate, mobileOpen = false, 
 
   return (
     <>
-      {/* Desktop persistent sidebar */}
       <div className="hidden lg:flex h-full flex-shrink-0">
         {sidebarContent}
       </div>
 
-      {/* Mobile / Tablet slide-over drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div

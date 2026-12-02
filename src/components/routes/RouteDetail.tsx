@@ -12,6 +12,7 @@ import { sampleDayFraction } from '../../lib/simClock';
 import { formatHourHHMM, getDepartureTimeOptions, getEffectiveRouteLegs, getEffectiveRouteWaypoints, resolveRunwaySchedules, generateRouteSchedule } from '../../engine/FlightSchedule';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { ConfirmModal } from '../ui/ConfirmModal';
 import PricingPanel from './PricingPanel';
 import RouteAnalysis from './RouteAnalysis';
 import CabinConfigurator from '../fleet/CabinConfigurator';
@@ -27,6 +28,7 @@ interface RouteDetailProps {
 export default function RouteDetail({ route, onClose }: RouteDetailProps) {
   const [tab, setTab] = useState<'overview' | 'timetable' | 'cabin' | 'pricing' | 'schedule' | 'analysis'>('overview');
   const [selectedCabinModelId, setSelectedCabinModelId] = useState<string>('');
+  const [confirmCloseRoute, setConfirmCloseRoute] = useState(false);
   const {
     fleet,
     routes,
@@ -37,6 +39,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
     gameSpeed,
     assignAircraftToRoute,
     unassignAircraft,
+    unassignAircraftFromRoute,
     updateFlightFrequency,
     updateDepartureHour,
     updateReturnDepartureHour,
@@ -225,8 +228,8 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
                       <div className="flex items-center gap-2">
                         <Badge variant={ac.status}>{ac.status}</Badge>
                         <button
-                          onClick={() => unassignAircraft(ac.id)}
-                          title="Unassign from route"
+                          onClick={() => unassignAircraftFromRoute(ac.id, route.id)}
+                          title="Unassign from this route"
                           className="p-1.5 rounded bg-slate-800 hover:bg-red-900/50 text-slate-400 hover:text-red-300"
                         >
                           <Unlink size={12} />
@@ -262,10 +265,44 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
                   <Play size={14} /> Resume Route
                 </Button>
               )}
-              <Button variant="danger" onClick={() => { closeRoute(route.id); onClose(); }}>
+              <Button variant="danger" onClick={() => setConfirmCloseRoute(true)}>
                 <Trash2 size={14} /> Close
               </Button>
             </div>
+
+            <ConfirmModal
+              isOpen={confirmCloseRoute}
+              onClose={() => setConfirmCloseRoute(false)}
+              onConfirm={() => {
+                closeRoute(route.id);
+                onClose();
+              }}
+              title={isId ? `Tutup Rute ${route.originIata} ↔ ${route.destIata}?` : `Close Route ${route.originIata} ↔ ${route.destIata}?`}
+              description={
+                isId
+                  ? `Menutup rute ${route.flightNumber} akan menghentikan seluruh penerbangan, melepas ${assignedAircraftList.length} pesawat yang terpasang, dan menghapus riwayat performa rute ini secara permanen.`
+                  : `Closing route ${route.flightNumber} will halt all flights, unassign ${assignedAircraftList.length} aircraft, and permanently remove route performance history.`
+              }
+              confirmLabel={isId ? 'Ya, Tutup Rute' : 'Yes, Close Route'}
+              cancelLabel={isId ? 'Batal' : 'Cancel'}
+              impacts={[
+                {
+                  label: isId ? 'Pendapatan Bulanan Hilang' : 'Monthly Revenue Lost',
+                  value: `-${formatCurrency(route.monthlyRevenue)}/mo`,
+                  tone: 'loss',
+                },
+                {
+                  label: isId ? 'Estimasi Profit/Bln' : 'Est. Monthly Profit',
+                  value: `${route.monthlyProfit >= 0 ? '+' : ''}${formatCurrency(route.monthlyProfit)}/mo`,
+                  tone: route.monthlyProfit >= 0 ? 'warning' : 'gain',
+                },
+                {
+                  label: isId ? 'Armada Dilepas' : 'Aircraft Unassigned',
+                  value: `${assignedAircraftList.length} unit`,
+                  tone: 'neutral',
+                },
+              ]}
+            />
           </div>
         )}
 
@@ -608,12 +645,12 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
                       </div>
 
                       {isAssignedHere ? (
-                        <Button size="xs" variant="danger" onClick={() => unassignAircraft(ac.id)}>
+                        <Button size="xs" variant="danger" onClick={() => unassignAircraftFromRoute(ac.id, route.id)}>
                           <Unlink size={12} /> Remove
                         </Button>
                       ) : (
-                        <Button size="xs" variant="primary" onClick={() => assignAircraftToRoute(ac.id, route.id)}>
-                          <Plus size={12} /> Add
+                        <Button size="xs" variant="primary" onClick={() => assignAircraftToRoute(ac.id, route.id, { keepExisting: true })}>
+                          <Plus size={12} /> {ac.assignedRouteId ? 'Multi-Assign' : 'Add'}
                         </Button>
                       )}
                     </div>

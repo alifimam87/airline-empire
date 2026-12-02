@@ -487,6 +487,37 @@ export function resolveRunwaySchedules(
     result.set(route.id, generateRouteSchedule(route, assigned, dayOfWeek, forcePreview, airportsByIata));
   }
 
+  // Chain multi-route assignments for the same aircraft sequentially on the same day
+  // (Lower-frequency routes e.g. 2x/wk fly first; higher-frequency routes fill remaining hours)
+  const orderedRoutes = [...routes]
+    .filter(r => r.status === 'active')
+    .sort((a, b) => a.frequencyPerWeek - b.frequencyPerWeek || (a.departureHour ?? 7) - (b.departureHour ?? 7));
+  const aircraftBusyUntil = new Map<string, number>();
+
+  for (const route of orderedRoutes) {
+    const sched = result.get(route.id);
+    if (!sched) continue;
+    for (const trip of sched.roundTrips) {
+      if (!trip.aircraftId || trip.legs.length === 0) continue;
+      const ac = fleetMap.get(trip.aircraftId);
+      const turnaround = getTurnaroundHours(ac);
+      const busyEnd = aircraftBusyUntil.get(trip.aircraftId);
+      if (busyEnd !== undefined) {
+        const minStart = busyEnd + turnaround;
+        const firstDep = trip.legs[0].departHour;
+        if (firstDep < minStart - 0.01) {
+          const shift = minStart - firstDep;
+          for (const leg of trip.legs) {
+            leg.departHour += shift;
+            leg.arriveHour += shift;
+          }
+        }
+      }
+      const lastArr = trip.legs[trip.legs.length - 1].arriveHour;
+      aircraftBusyUntil.set(trip.aircraftId, Math.max(aircraftBusyUntil.get(trip.aircraftId) ?? -Infinity, lastArr));
+    }
+  }
+
   // Track occupancy per airport: 15-min micro-slots (cap = runways) AND hourly totals (cap = 4 * runways)
   const airportMicroSlots = new Map<string, Map<number, number>>();
   const airportHourTotals = new Map<string, Map<number, number>>();
@@ -586,6 +617,10 @@ export function resolveRunwaySchedules(
     });
 
     for (const { trip, legIndex, leg } of refs) {
+      const tripAc = trip.aircraftId ? fleetMap.get(trip.aircraftId) : undefined;
+      if (tripAc && (tripAc.status === 'maintenance' || tripAc.status === 'grounded')) {
+        continue;
+      }
       const { runwayNumber, delayHours } = reserveMovementPair(
         leg.fromIata,
         leg.toIata,
@@ -703,11 +738,66 @@ function progressInWindow(h: number, start: number, end: number): number | null 
  */
 export function evaluateAircraftLiveState(
   tripsForAircraft: ScheduledRoundTrip[],
-  currentHour: number
+  currentHour: number,
+  yesterdayTripsForAircraft: ScheduledRoundTrip[] = [],
+  fallbackTrip?: ScheduledRoundTrip
 ): LivePlaneTelemetry | null {
-  if (tripsForAircraft.length === 0) return null;
+  // 1. Check yesterday's overnight carry-over legs that cross past 24:00 into today [0..arriveHour-24)
+  for (const trip of yesterdayTripsForAircraft) {
+    const legs = trip.legs?.length ? trip.legs : [trip.outbound, trip.returnLeg];
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i];
+      if (leg.arriveHour > 24) {
+        const shiftedStart = leg.departHour - 24;
+        const shiftedEnd = leg.arriveHour - 24;
+        if (currentHour >= Math.max(0, shiftedStart) && currentHour < shiftedEnd) {
+          const totalDur = Math.max(0.01, shiftedEnd - shiftedStart);
+          const legProgress = Math.max(0, Math.min(1, (currentHour - shiftedStart) / totalDur));
+          return {
+            trip,
+            phase: leg.direction === 'return' ? 'return' : 'outbound',
+            legProgress,
+            activeFlightNumber: leg.flightNumber,
+            fromIata: leg.fromIata,
+            toIata: leg.toIata,
+            departFormatted: formatHourHHMM(leg.departHour).time,
+            arriveFormatted: formatHourHHMM(leg.arriveHour).time,
+            isAirborne: true,
+            activeRunway: leg.runwayNumber,
+            atcDelayMinutes: leg.atcDelayMinutes,
+          };
+        }
+      }
 
-  for (const trip of tripsForAircraft) {
+      if (i < legs.length - 1) {
+        const nextLeg = legs[i + 1];
+        if (nextLeg.departHour > 24) {
+          const turnStart = leg.arriveHour - 24;
+          const turnEnd = nextLeg.departHour - 24;
+          if (currentHour >= Math.max(0, turnStart) && currentHour < turnEnd) {
+            const turnDur = Math.max(0.01, turnEnd - turnStart);
+            return {
+              trip,
+              phase: 'turnaround_dest',
+              legProgress: Math.max(0, Math.min(1, (currentHour - turnStart) / turnDur)),
+              activeFlightNumber: nextLeg.flightNumber,
+              fromIata: nextLeg.fromIata,
+              toIata: nextLeg.toIata,
+              departFormatted: formatHourHHMM(nextLeg.departHour).time,
+              arriveFormatted: formatHourHHMM(nextLeg.arriveHour).time,
+              isAirborne: false,
+              activeRunway: nextLeg.runwayNumber,
+              atcDelayMinutes: nextLeg.atcDelayMinutes,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  const activeList = tripsForAircraft.length > 0 ? tripsForAircraft : [];
+
+  for (const trip of activeList) {
     const legs = trip.legs?.length ? trip.legs : [trip.outbound, trip.returnLeg];
     for (let i = 0; i < legs.length; i++) {
       const leg = legs[i];
@@ -751,7 +841,9 @@ export function evaluateAircraftLiveState(
   }
 
   // Parked / awaiting next departure at Origin hub
-  const sorted = [...tripsForAircraft].sort((a, b) => a.outbound.departHour - b.outbound.departHour);
+  const parkPool = activeList.length > 0 ? activeList : (fallbackTrip ? [fallbackTrip] : []);
+  if (parkPool.length === 0) return null;
+  const sorted = [...parkPool].sort((a, b) => a.outbound.departHour - b.outbound.departHour);
   const nextTrip = sorted.find((t) => t.outbound.departHour > currentHour) ?? sorted[0];
   return {
     trip: nextTrip,

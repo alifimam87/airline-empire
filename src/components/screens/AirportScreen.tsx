@@ -5,13 +5,14 @@ import { Building2, MapPin, DollarSign, Plus, ArrowUpCircle, Plane, Users, Layer
 import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { AIRPORTS } from '../../data/airports';
+import { ConfirmModal } from '../ui/ConfirmModal';
+import { AIRPORTS, AIRPORTS_BY_IATA } from '../../data/airports';
 import { GAME_CONFIG } from '../../data/gameConfig';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
 import { useRoutes } from '../../hooks/useRoutes';
-import { isFeatureUnlocked } from '../../engine/LevelSystem';
-import { formatCurrency, cn, getCountryFlag } from '../../lib/utils';
+import { getRouteLockReason, isFeatureUnlocked } from '../../engine/LevelSystem';
+import { calculateDistance, formatCurrency, cn, getCountryFlag } from '../../lib/utils';
 import { useTranslation } from '../../lib/i18n';
 
 const CONTINENTS = [
@@ -47,6 +48,8 @@ export function AirportScreen() {
   const [filter, setFilter] = useState<'hubs' | 'active' | 'all'>('all');
   const [continent, setContinent] = useState<string>('All');
   const [visibleLimit, setVisibleLimit] = useState(60);
+  const [confirmCloseHubIata, setConfirmCloseHubIata] = useState<string | null>(null);
+  const homeAirport = airline?.hubIata ? AIRPORTS_BY_IATA[airline.hubIata] : undefined;
 
   const maxHubsMap = {
     startup: GAME_CONFIG.maxHubsStartup,
@@ -97,18 +100,23 @@ export function AirportScreen() {
   const totalTransitPax = enrichedRoutes.reduce((s, r) => s + r.connectingPassengers, 0);
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-5 max-w-[1600px] mx-auto">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100">{t('airportsTitle')}</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {AIRPORTS.length.toLocaleString()} world airports · Operating at {operatedIatas.size} · Hubs: <span className="text-blue-400 font-semibold">{hubs.length}/{maxHubs}</span> ({gameStage} stage)
-          </p>
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E4ED8] to-[#2563EB] flex items-center justify-center shadow-[0_6px_18px_rgba(37,99,235,0.4)] shrink-0">
+            <Building2 className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h1 className="text-xl font-extrabold text-slate-100 tracking-tight">{t('airportsTitle')}</h1>
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+              {AIRPORTS.length.toLocaleString()} world airports · Operating at {operatedIatas.size} · Hubs: <span className="text-[#60A5FA] font-semibold">{hubs.length}/{maxHubs}</span> ({gameStage} stage)
+            </p>
+          </div>
         </div>
-        <div className="bg-[#111827] border border-[#1e293b] rounded-xl px-4 py-2 text-xs flex items-center gap-3">
+        <div className="bg-[#0A1328] border border-[#1E2D4F] rounded-xl px-4 py-2 text-xs flex items-center gap-3">
           <Users className="w-4 h-4 text-cyan-400" />
           <div>
-            <p className="text-slate-500">{t('transitFlow')}</p>
+            <p className="text-slate-400">{t('transitFlow')}</p>
             <p className="text-cyan-300 font-mono font-semibold">{totalTransitPax.toLocaleString()} pax/day</p>
           </div>
         </div>
@@ -134,7 +142,7 @@ export function AirportScreen() {
                 <div className="flex items-center gap-2">
                   <Badge variant="info">{hub.isPrimary ? 'Primary' : 'Secondary'}</Badge>
                   {!hub.isPrimary && (
-                    <button onClick={() => closeSecondaryHub(hub.iata)} className="text-xs text-red-400 hover:underline">
+                    <button onClick={() => setConfirmCloseHubIata(hub.iata)} className="text-xs text-red-400 hover:underline">
                       Close Hub
                     </button>
                   )}
@@ -254,6 +262,12 @@ export function AirportScreen() {
           const airportRoutes = enrichedRoutes.filter(r => r.originIata === airport.iata || r.destIata === airport.iata);
           const hubSetupCost = airport.size === 'mega' ? 12_000_000 : airport.size === 'large' ? 6_000_000 : 2_500_000;
           const canOpenHub = !isHub && hubs.length < maxHubs && cash >= hubSetupCost;
+          const distFromHome = homeAirport
+            ? Math.round(calculateDistance(homeAirport.lat, homeAirport.lng, airport.lat, airport.lng))
+            : 0;
+          const routeLock = homeAirport
+            ? getRouteLockReason(homeAirport, airport, distFromHome, false, playerLevel, isSandboxMode)
+            : { locked: false, requiredLevel: 1 };
 
           return (
             <Card key={airport.iata} hover glow={isHub ? 'blue' : 'none'}>
@@ -296,8 +310,16 @@ export function AirportScreen() {
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-[#1e293b] flex gap-2">
-                  <Button size="xs" variant="outline" className="flex-1" onClick={() => startOpenRouteFrom(airport.iata)}>
-                    <Plane size={12} /> {t('openRouteShort')}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="flex-1"
+                    disabled={routeLock.locked}
+                    title={routeLock.locked ? `Buka di Player Level ${routeLock.requiredLevel}` : ''}
+                    onClick={() => startOpenRouteFrom(airport.iata)}
+                  >
+                    {routeLock.locked ? <Lock size={12} /> : <Plane size={12} />}
+                    {routeLock.locked ? `Lv.${routeLock.requiredLevel}` : t('openRouteShort')}
                   </Button>
                   {!isHub && (
                     <Button
@@ -324,6 +346,21 @@ export function AirportScreen() {
           </Button>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={!!confirmCloseHubIata}
+        onClose={() => setConfirmCloseHubIata(null)}
+        onConfirm={() => {
+          if (confirmCloseHubIata) closeSecondaryHub(confirmCloseHubIata);
+        }}
+        title={`Tutup Secondary Hub ${confirmCloseHubIata ?? ''}?`}
+        description="Menutup hub sekunder akan menghapus seluruh slot sewaan dan upgrade ground handling di bandara tersebut."
+        confirmLabel="Ya, Tutup Hub"
+        impacts={[
+          { label: 'Bandara Hub', value: confirmCloseHubIata ?? '—', tone: 'warning' },
+          { label: 'Slot & Handling', value: 'Dihapus permanen', tone: 'loss' },
+        ]}
+      />
     </div>
   );
 }

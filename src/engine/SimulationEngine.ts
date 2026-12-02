@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { DIFFICULTIES, GAME_CONFIG, LEVEL_DEFINITIONS, STAGE_REQUIREMENTS, getLevelMetricValue } from '../data/gameConfig';
 import { XP_REWARDS } from '../data/levelConfig';
+import { WORLD_SCENARIOS } from '../data/worldScenarios';
 import { AIRPORTS, AIRPORTS_BY_IATA } from '../data/airports';
 import { addDays, generateId, getMonthYear } from '../lib/utils';
 import { routeSimulator } from './RouteSimulator';
@@ -61,12 +62,49 @@ export class SimulationEngine {
         if (ac.maintenanceDaysRemaining <= 0) {
           ac.maintenanceDaysRemaining = 0;
           ac.condition = 1.0;
-          ac.status = ac.assignedRouteId ? 'active' : 'idle';
+          ac.status = (ac.assignedRouteIds?.length || ac.assignedRouteId) ? 'active' : 'idle';
           ac.maintenanceDueDate = addDays(nextDate, 90).toISOString();
-          if (ac.assignedRouteId) {
-            const route = state.routes.find(r => r.id === ac.assignedRouteId);
-            if (route && route.status === 'suspended') {
+          const acRouteIds = ac.assignedRouteIds?.length
+            ? ac.assignedRouteIds
+            : ac.assignedRouteId ? [ac.assignedRouteId] : [];
+          for (const rId of acRouteIds) {
+            const route = state.routes.find(r => r.id === rId);
+            if (!route) continue;
+            if (route.status === 'suspended') {
               route.status = 'active';
+            }
+            // Auto-return temporary substitute aircraft back to Idle once the primary aircraft finishes maintenance
+            for (const subAc of state.fleet) {
+              if (subAc.id === ac.id) continue;
+              if (!subAc.temporarySubstituteRouteIds?.includes(rId)) continue;
+
+              const currentRouteAcIds = route.assignedAircraftIds ?? (route.assignedAircraftId ? [route.assignedAircraftId] : []);
+              const nextIds = currentRouteAcIds.filter(id => id !== subAc.id);
+              route.assignedAircraftIds = nextIds;
+              route.assignedAircraftId = nextIds[0] ?? null;
+
+              subAc.temporarySubstituteRouteIds = subAc.temporarySubstituteRouteIds.filter(id => id !== rId);
+              const remainingRoutes = state.routes.filter(r =>
+                (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).includes(subAc.id)
+              );
+              subAc.assignedRouteIds = remainingRoutes.map(r => r.id);
+              subAc.assignedRouteId = remainingRoutes[0]?.id ?? null;
+              subAc.routeId = subAc.assignedRouteId;
+              if (remainingRoutes.length === 0) {
+                subAc.assignedRouteLabel = undefined;
+                subAc.utilizationRate = 0;
+                if (subAc.status === 'active') subAc.status = 'idle';
+              } else {
+                subAc.assignedRouteLabel = remainingRoutes.map(r => `${r.originIata}→${r.destIata}`).join(' · ');
+                subAc.utilizationRate = aircraftManager.calculateUtilizationRate(subAc, state.routes);
+              }
+
+              this.pushNotification(state, {
+                type: 'info',
+                title: 'Pesawat Pengganti Kembali Idle',
+                message: `${subAc.registration} otomatis dilepas dari rute ${route.originIata}→${route.destIata} karena ${ac.registration} telah selesai Maintenance.`,
+                category: 'fleet',
+              });
             }
           }
           this.pushNotification(state, {
@@ -79,13 +117,42 @@ export class SimulationEngine {
       }
     }
 
+    // 1b. Update active world scenario countdown & guarantee >= 1 event every 3 months (<= 75 days)
+    if (state.activeScenario) {
+      state.activeScenario.daysRemaining -= 1;
+      if (state.activeScenario.daysRemaining <= 0) {
+        this.pushNotification(state, {
+          type: 'info',
+          title: `Skenario Selesai: ${state.activeScenario.titleId}`,
+          message: 'Kondisi pasar penerbangan berangsur kembali normal.',
+          category: 'market',
+        });
+        state.activeScenario = null;
+      }
+      state.daysSinceLastScenario = 0;
+    } else {
+      state.daysSinceLastScenario = (state.daysSinceLastScenario ?? 0) + 1;
+      const mustTrigger = state.daysSinceLastScenario >= 75;
+      if (mustTrigger || Math.random() < 0.022) {
+        this.triggerRandomWorldEvent(state, nextDate);
+        state.daysSinceLastScenario = 0;
+      }
+    }
+
     // 2. Simulate each active route
     const fleetMap = new Map(state.fleet.map(a => [a.id, a]));
     let dailyDelayed = 0;
     let dailyFlights = 0;
     let dailyRouteProfit = 0;
+    let dailyRevenueTotal = 0;
+    let dailyExpensesTotal = 0;
+    let dailyPassengersTotal = 0;
     let totalLf = 0;
     let activeRouteSamples = 0;
+
+    const scenarioDemandMult = state.activeScenario?.demandMultiplier ?? 1;
+    const scenarioFuelMult = state.activeScenario?.fuelMultiplier ?? 1;
+    const scenarioCostMult = state.activeScenario?.costMultiplier ?? 1;
 
     const codeshareBoost = 1 + Math.min(0.20, (state.codesharePartners?.length ?? 0) * 0.08);
     const allianceBoost = state.allianceName ? 1.05 : 1.0;
@@ -106,6 +173,7 @@ export class SimulationEngine {
 
       const effectiveDemandMultiplier =
         diff.demandMultiplier *
+        scenarioDemandMult *
         codeshareBoost *
         (route.type === 'international' ? allianceBoost : 1);
 
@@ -122,8 +190,17 @@ export class SimulationEngine {
         state.economyIndex,
         nextDate,
         effectiveDemandMultiplier,
-        diff.fuelCostMultiplier
+        diff.fuelCostMultiplier * scenarioFuelMult
       );
+
+      // Apply scenario non-fuel cost multiplier (e.g. USD surge / airport fee hike)
+      const adjustedOpsCost = Math.round(res.opsCost * scenarioCostMult);
+      const opsDelta = adjustedOpsCost - res.opsCost;
+      if (opsDelta !== 0 && res.flightsFlown > 0) {
+        res.opsCost = adjustedOpsCost;
+        res.totalExpenses += opsDelta;
+        res.profit -= opsDelta;
+      }
 
       // Update live route metrics
       route.loadFactor = res.loadFactor;
@@ -176,6 +253,9 @@ export class SimulationEngine {
         dailyFlights += res.flightsFlown;
         dailyDelayed += res.delayedFlights + res.cancelledFlights;
         dailyRouteProfit += res.profit;
+        dailyRevenueTotal += res.totalRevenue;
+        dailyExpensesTotal += res.totalExpenses;
+        dailyPassengersTotal += res.passengers;
         totalLf += res.loadFactor;
         activeRouteSamples += 1;
 
@@ -298,10 +378,47 @@ export class SimulationEngine {
       grantXpToState(state, dailyXp, 'Flight operations');
     }
 
-    // 6. Occasional random world event (~1.5% daily chance)
-    if (Math.random() < 0.015) {
-      this.triggerRandomWorldEvent(state, nextDate);
+    // 6. Record daily performance snapshot (up to 365 days) for Daily/Weekly/Monthly/Yearly charts
+    if (!state.dailyReports) state.dailyReports = [];
+    state.dailyReports.push({
+      date: nextDate.toISOString(),
+      revenue: Math.round(dailyRevenueTotal),
+      expenses: Math.round(dailyExpensesTotal),
+      profit: Math.round(dailyRouteProfit),
+      passengers: Math.round(dailyPassengersTotal),
+    });
+    if (state.dailyReports.length > 365) {
+      state.dailyReports = state.dailyReports.slice(-365);
     }
+
+    // 6b. Detect active routes with 0 operational aircraft (e.g., all assigned planes in maintenance/grounded)
+    const coverageAlerts: NonNullable<GameState['routeCoverageAlerts']> = [];
+    for (const route of state.routes) {
+      if (route.status !== 'active') continue;
+      const routeAcIds = route.assignedAircraftIds?.length
+        ? route.assignedAircraftIds
+        : route.assignedAircraftId
+          ? [route.assignedAircraftId]
+          : [];
+      const assigned = routeAcIds
+        .map(id => fleetMap.get(id))
+        .filter((a): a is NonNullable<typeof a> => !!a);
+      const operational = assigned.filter(a => a.status !== 'maintenance' && a.status !== 'grounded');
+      if (operational.length === 0) {
+        const hasMaint = assigned.some(a => a.status === 'maintenance');
+        const hasGrounded = assigned.some(a => a.status === 'grounded');
+        coverageAlerts.push({
+          routeId: route.id,
+          flightNumber: route.flightNumber,
+          originIata: route.originIata,
+          destIata: route.destIata,
+          distanceKm: route.distanceKm,
+          reason: hasMaint ? 'maintenance' : hasGrounded ? 'grounded' : 'unassigned',
+          affectedRegistrations: assigned.map(a => a.registration),
+        });
+      }
+    }
+    state.routeCoverageAlerts = coverageAlerts;
 
     // 7. Check stage, achievements & objectives
     this.evaluateStageAndAchievements(state, nextDate);
@@ -492,49 +609,55 @@ export class SimulationEngine {
   }
 
   private triggerRandomWorldEvent(state: GameState, date: Date): void {
-    const roll = Math.random();
-    let ev: GameEvent;
-    if (roll < 0.25) {
-      state.fuelPrice = Math.min(2.1, Math.round(state.fuelPrice * 1.15 * 1000) / 1000);
-      ev = {
-        id: generateId(),
-        date: date.toISOString(),
-        type: 'fuel_spike',
-        title: 'Jet Fuel Price Surge',
-        description: `Global crude supply tightness pushed jet fuel up 15% to $${state.fuelPrice.toFixed(2)}/L.`,
-      };
-      this.pushNotification(state, { type: 'warning', title: ev.title, message: ev.description, category: 'market' });
-    } else if (roll < 0.50) {
-      state.fuelPrice = Math.max(0.48, Math.round(state.fuelPrice * 0.88 * 1000) / 1000);
-      ev = {
-        id: generateId(),
-        date: date.toISOString(),
-        type: 'fuel_drop',
-        title: 'Jet Fuel Price Drop',
-        description: `Refinery surplus lowered jet fuel by 12% to $${state.fuelPrice.toFixed(2)}/L.`,
-      };
-      this.pushNotification(state, { type: 'success', title: ev.title, message: ev.description, category: 'market' });
-    } else if (roll < 0.75) {
-      state.economyIndex = Math.min(1.25, Math.round((state.economyIndex + 0.06) * 100) / 100);
-      ev = {
-        id: generateId(),
-        date: date.toISOString(),
-        type: 'economic_boom',
-        title: 'Global Travel Boom',
-        description: 'Strong consumer spending lifted global air travel demand by +6%.',
-      };
-      this.pushNotification(state, { type: 'success', title: ev.title, message: ev.description, category: 'market' });
-    } else {
-      state.economyIndex = Math.max(0.75, Math.round((state.economyIndex - 0.05) * 100) / 100);
-      ev = {
-        id: generateId(),
-        date: date.toISOString(),
-        type: 'economic_downturn',
-        title: 'Economic Slowdown',
-        description: 'Macroeconomic headwinds softened passenger demand by 5%.',
-      };
-      this.pushNotification(state, { type: 'warning', title: ev.title, message: ev.description, category: 'market' });
+    const scenario = WORLD_SCENARIOS[Math.floor(Math.random() * WORLD_SCENARIOS.length)];
+    if (!scenario) return;
+
+    if (scenario.economyDelta) {
+      state.economyIndex = Math.max(
+        0.70,
+        Math.min(1.30, Math.round((state.economyIndex + scenario.economyDelta) * 100) / 100)
+      );
     }
+
+    state.activeScenario = {
+      scenarioId: scenario.id,
+      category: scenario.category,
+      severity: scenario.severity,
+      titleId: scenario.titleId,
+      titleEn: scenario.titleEn,
+      descriptionId: scenario.descriptionId,
+      descriptionEn: scenario.descriptionEn,
+      demandMultiplier: scenario.demandMultiplier,
+      fuelMultiplier: scenario.fuelMultiplier,
+      costMultiplier: scenario.costMultiplier,
+      daysRemaining: scenario.durationDays,
+      totalDays: scenario.durationDays,
+      startedAt: date.toISOString(),
+    };
+    state.pendingScenarioPopup = state.activeScenario;
+
+    const ev: GameEvent = {
+      id: generateId(),
+      date: date.toISOString(),
+      type: scenario.type,
+      title: scenario.titleId,
+      description: scenario.descriptionId,
+      impactMultiplier: scenario.demandMultiplier,
+    };
+
+    const notifType =
+      scenario.severity === 'positive'
+        ? 'success'
+        : scenario.severity === 'negative'
+          ? 'danger'
+          : 'warning';
+    this.pushNotification(state, {
+      type: notifType,
+      title: `${scenario.titleId} (${scenario.durationDays}h)`,
+      message: scenario.descriptionId,
+      category: 'market',
+    });
+
     state.events.push(ev);
     if (state.events.length > 50) state.events = state.events.slice(-50);
   }

@@ -26,6 +26,7 @@ import { useFinancials } from '../../hooks/useFinancials';
 import { formatCurrency } from '../../lib/utils';
 import { formatClockTime, sampleDayFraction } from '../../lib/simClock';
 import { STAGE_REQUIREMENTS, GAME_CONFIG } from '../../data/gameConfig';
+import { AIRPORTS_BY_IATA } from '../../data/airports';
 import type { GameSpeed } from '../../types';
 
 interface TopBarProps {
@@ -61,6 +62,8 @@ export default function TopBar({
   const theme = useUIStore((s) => s.theme);
   const toggleTheme = useUIStore((s) => s.toggleTheme);
   const user = useAuthStore((s) => s.user);
+  const localAvatarUrl = useAuthStore((s) => s.localAvatarUrl);
+  const avatarUrl = user?.avatarUrl || localAvatarUrl;
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
   const { t, language, toggleLanguage } = useTranslation();
 
@@ -73,15 +76,11 @@ export default function TopBar({
   const isRunning = useGameStore((s) => s.isRunning);
 
   useEffect(() => {
-    setDayFrac(0);
-  }, [dateKey]);
-
-  useEffect(() => {
     const id = setInterval(() => {
       setDayFrac(sampleDayFraction(isPaused, isRunning, gameSpeed, GAME_CONFIG.realSecondsPerGameDay));
     }, 100);
     return () => clearInterval(id);
-  }, [isPaused, isRunning, gameSpeed]);
+  }, [isPaused, isRunning, gameSpeed, dateKey]);
 
   const elapsedSec = dayFrac * secondsPerDay;
   const dayPct = Math.min(100, Math.round(dayFrac * 100));
@@ -99,43 +98,47 @@ export default function TopBar({
     month: 'short',
     day: 'numeric',
   });
+  const hubObj = airline?.hubIata ? AIRPORTS_BY_IATA[airline.hubIata] : null;
 
   return (
-    <header className="h-[56px] sm:h-[60px] flex items-center px-2.5 sm:px-5 gap-2 sm:gap-4 flex-shrink-0 bg-[#0d1529]/90 border-b border-[#1e293b] backdrop-blur-md relative z-20">
+    <header className="h-[56px] sm:h-[60px] flex items-center px-2.5 sm:px-5 gap-2 sm:gap-4 flex-shrink-0 bg-[#0A1328]/95 border-b border-[#1E2D4F] backdrop-blur-md relative z-20">
       {/* MOBILE MENU BUTTON */}
       {onOpenMobileMenu && (
         <button
           type="button"
           onClick={onOpenMobileMenu}
-          className="lg:hidden flex items-center justify-center w-9 h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-slate-300 hover:text-white shrink-0"
+          className="lg:hidden flex items-center justify-center w-9 h-9 rounded-lg bg-[#14203B] border border-[#1E2D4F] text-slate-300 hover:text-white shrink-0"
           aria-label="Open menu"
         >
           <Menu className="w-4 h-4" />
         </button>
       )}
 
-      {/* LEFT: Fuel & Macro indicators */}
-      <div className="hidden xl:flex items-center gap-3 flex-shrink-0">
-        <div>
-          <h2 className="text-[#e2e8f0] font-semibold text-sm leading-tight truncate max-w-[160px]">{airline?.name}</h2>
-          <p className="text-[#64748b] text-xs">{stageLabel} · Lv.{playerLevel}/50</p>
-        </div>
-        <div className="h-5 w-px bg-[#1e293b]" />
-        <div className="flex items-center gap-1.5 text-xs bg-[#111827] border border-[#1e293b] px-2.5 py-1 rounded-lg">
-          <Fuel className="w-3.5 h-3.5 text-amber-400" />
-          <span className="text-slate-400">Jet-A1:</span>
+      {/* LEFT: Active Hub Pill & Macro indicators */}
+      <div className="hidden lg:flex items-center gap-2 flex-shrink-0">
+        {hubObj && (
+          <div
+            className="flex items-center gap-2 text-xs bg-[#0F1B36] border border-[#1E2D4F] px-3 py-1.5 rounded-xl whitespace-nowrap"
+            title={`${airline?.name} · ${stageLabel} · Lv.${playerLevel}/50`}
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] shrink-0" />
+            <span className="font-mono font-bold text-[#60A5FA]">{hubObj.iata}</span>
+            <span className="text-slate-300 truncate max-w-[120px] hidden xl:inline">{hubObj.city}</span>
+          </div>
+        )}
+        <div className="hidden 2xl:flex items-center gap-1.5 text-xs bg-[#0F1B36] border border-[#1E2D4F] px-2.5 py-1.5 rounded-xl whitespace-nowrap">
+          <Fuel className="w-3.5 h-3.5 text-[#FBBF24]" />
           <span className="font-mono text-slate-200 font-semibold">${fuelPrice.toFixed(2)}/L</span>
         </div>
-        <div className="flex items-center gap-1.5 text-xs bg-[#111827] border border-[#1e293b] px-2.5 py-1 rounded-lg">
-          <TrendingUp className="w-3.5 h-3.5 text-cyan-400" />
-          <span className="text-slate-400">Econ:</span>
+        <div className="hidden 2xl:flex items-center gap-1.5 text-xs bg-[#0F1B36] border border-[#1E2D4F] px-2.5 py-1.5 rounded-xl whitespace-nowrap">
+          <TrendingUp className="w-3.5 h-3.5 text-[#60A5FA]" />
           <span className="font-mono text-slate-200 font-semibold">{Math.round(economyIndex * 100)}%</span>
         </div>
       </div>
 
       {/* CENTER: Date + Speed Controls */}
-      <div className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-2 sm:gap-4">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      <div className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
           <div
             className="w-2 h-2 rounded-full shrink-0"
             style={{
@@ -143,12 +146,12 @@ export default function TopBar({
               boxShadow: isPaused ? '0 0 6px #f59e0b' : '0 0 6px #10b981',
             }}
           />
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="text-[#e2e8f0] text-xs sm:text-sm font-medium tabular-nums hidden md:inline">{formattedDate}</span>
-              <span className="text-[#e2e8f0] text-xs font-medium tabular-nums md:hidden">{compactDate}</span>
-              <span className="text-xs font-mono font-semibold text-sky-400 tabular-nums">{liveClock}</span>
-              <span className="hidden sm:inline text-[10px] font-mono text-[#64748b] tabular-nums" title={language === 'id' ? 'Durasi 1 hari game' : 'Real seconds per game day'}>
+          <div className="flex flex-col">
+            <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap">
+              <span className="text-[#e2e8f0] text-xs sm:text-sm font-medium tabular-nums hidden 2xl:inline whitespace-nowrap">{formattedDate}</span>
+              <span className="text-[#e2e8f0] text-xs sm:text-sm font-medium tabular-nums 2xl:hidden whitespace-nowrap">{compactDate}</span>
+              <span className="text-xs font-mono font-semibold text-sky-400 tabular-nums whitespace-nowrap">{liveClock}</span>
+              <span className="hidden md:inline text-[10px] font-mono text-[#64748b] tabular-nums whitespace-nowrap" title={language === 'id' ? 'Durasi 1 hari game' : 'Real seconds per game day'}>
                 {Math.max(1, Math.ceil(secondsPerDay - elapsedSec))}s
               </span>
             </div>
@@ -161,9 +164,9 @@ export default function TopBar({
           </div>
         </div>
 
-        <div className="h-5 w-px bg-[#1e293b] hidden sm:block" />
+        <div className="h-5 w-px bg-[#1e293b] hidden sm:block shrink-0" />
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={togglePause}
             className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg border transition-all ${
@@ -204,8 +207,8 @@ export default function TopBar({
       </div>
 
       {/* RIGHT: Cash + Notifications + Settings */}
-      <div className="flex items-center gap-1.5 sm:gap-3 justify-end flex-shrink-0">
-        <div className="text-right hidden sm:block">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 justify-end flex-shrink-0">
+        <div className="text-right hidden sm:block lg:hidden 2xl:block whitespace-nowrap">
           <p className="text-[10px] text-[#64748b] uppercase tracking-wider leading-tight">
             {netProfit >= 0 ? t('profitable') : t('operatingLoss')}
           </p>
@@ -214,7 +217,7 @@ export default function TopBar({
           </p>
         </div>
 
-        <div className="h-5 w-px bg-[#1e293b] hidden sm:block" />
+        <div className="h-5 w-px bg-[#1e293b] hidden sm:block lg:hidden 2xl:block" />
 
         {/* Account / Google Link button */}
         <button
@@ -222,8 +225,8 @@ export default function TopBar({
           title={user ? `${user.name} (${user.email})` : t('signInRegister')}
           className="flex items-center gap-1.5 px-2 sm:px-2.5 h-8 sm:h-9 rounded-lg bg-[#1a2235] border border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0] text-xs font-medium max-w-[140px]"
         >
-          {user?.avatarUrl ? (
-            <img src={user.avatarUrl} alt={user.name} className="w-4 h-4 rounded-full object-cover shrink-0" />
+          {avatarUrl ? (
+            <img src={avatarUrl} alt={user?.name ?? 'CEO'} className="w-4 h-4 rounded-full object-cover shrink-0" />
           ) : (
             <UserCircle2 className={`w-4 h-4 shrink-0 ${user ? 'text-emerald-400' : 'text-blue-400'}`} />
           )}

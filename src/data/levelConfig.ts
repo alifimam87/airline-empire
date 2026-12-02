@@ -11,76 +11,77 @@ export type LevelBracket = 'easy' | 'medium' | 'hard' | 'endgame';
  * Level 50 is maximum level (0 XP required).
  */
 export const XP_TO_NEXT_LEVEL: Record<number, number> = {
-  1: 100,
-  2: 150,
-  3: 200,
-  4: 250,
-  5: 300,
-  6: 350,
-  7: 400,
-  8: 450,
-  9: 500,
-  10: 600,
-  11: 650,
-  12: 700,
-  13: 750,
-  14: 800,
-  15: 900,
-  16: 1000,
-  17: 1100,
-  18: 1200,
-  19: 1300,
-  20: 1400,
-  21: 1600,
-  22: 1750,
-  23: 1900,
-  24: 2050,
-  25: 2200,
-  26: 2400,
-  27: 2600,
-  28: 2800,
-  29: 3000,
-  30: 3200,
-  31: 3500,
-  32: 3750,
-  33: 4000,
-  34: 4250,
-  35: 4500,
-  36: 5000,
-  37: 5500,
-  38: 6000,
-  39: 6250,
-  40: 6500,
-  41: 7000,
-  42: 7500,
-  43: 8000,
-  44: 8500,
-  45: 9000,
-  46: 10000,
-  47: 11000,
-  48: 12000,
-  49: 13000,
+  1: 300,
+  2: 450,
+  3: 650,
+  4: 900,
+  5: 1200,
+  6: 1500,
+  7: 1800,
+  8: 2100,
+  9: 2400,
+  10: 2700,
+  11: 3000,
+  12: 3300,
+  13: 3600,
+  14: 3900,
+  15: 4200,
+  16: 4500,
+  17: 4850,
+  18: 5200,
+  19: 5600,
+  20: 6000,
+  21: 6800,
+  22: 7400,
+  23: 8000,
+  24: 8600,
+  25: 9200,
+  26: 9800,
+  27: 10500,
+  28: 11200,
+  29: 11900,
+  30: 12600,
+  31: 13300,
+  32: 14000,
+  33: 14700,
+  34: 15300,
+  35: 16000,
+  36: 18000,
+  37: 20000,
+  38: 22000,
+  39: 24000,
+  40: 26000,
+  41: 28000,
+  42: 30000,
+  43: 32000,
+  44: 34000,
+  45: 36000,
+  46: 38000,
+  47: 40000,
+  48: 42500,
+  49: 45000,
 };
 
 /**
  * Centralized, configurable XP award values.
+ * Balanced so players earn levels through sustained operations rather than instant Day-1 spikes.
  */
 export const XP_REWARDS = {
-  flightCompleted: 8,            // per flight flown daily (capped per day to balance scaling)
-  dailyFlightXpCap: 180,         // prevents runaway inflation on mega-fleets
-  dailyProfitableOps: 25,        // positive daily route net profit
-  monthlyProfitableClose: 180,   // positive closed monthly net profit
-  highSatisfactionDay: 20,       // avg load factor >= 75% AND reputation >= 72
-  newUniqueRoute: 65,            // one-time per unique airport pair
-  newDestinationAirport: 40,     // one-time per destination airport served
-  newInternationalCountry: 90,   // one-time per country served
-  fleetUnitExpansion: 45,        // per net new aircraft above lifetime peakFleetCount
-  fleetCapacityTierStep: 25,     // per +100 net new seat capacity above peakSeatCapacity
-  hubExpansion: 140,             // opening secondary hub or upgrading ground handling
-  codeshareSigned: 120,          // one-time per codeshare partner
-  allianceJoined: 220,           // joining an alliance
-  subsidiaryFounded: 350,        // launching a subsidiary
-  careerObjectiveBonus: 110,     // completing sequential business objectives / achievements
+  flightCompleted: 4,            // per flight flown daily (capped per day to balance scaling)
+  dailyFlightXpCap: 120,         // prevents runaway inflation on mega-fleets
+  dailyProfitableOps: 15,        // positive daily route net profit
+  monthlyProfitableClose: 150,   // positive closed monthly net profit
+  highSatisfactionDay: 15,       // avg load factor >= 75% AND reputation >= 72
+  newUniqueRoute: 45,            // one-time per unique airport pair
+  newDestinationAirport: 25,     // one-time per destination airport served
+  newInternationalCountry: 70,   // one-time per country served
+  fleetUnitExpansion: 35,        // per net new aircraft above lifetime peakFleetCount
+  fleetCapacityTierStep: 20,     // per +100 net new seat capacity above peakSeatCapacity
+  hubExpansion: 120,             // opening secondary hub or upgrading ground handling
+  codeshareSigned: 100,          // one-time per codeshare partner
+  allianceJoined: 180,           // joining an alliance
+  subsidiaryFounded: 280,        // launching a subsidiary
+  careerObjectiveBonus: 60,      // completing sequential business objectives / achievements
 } as const;
 
 export const PROGRESSION_MILESTONES: ProgressionMilestone[] = [

@@ -63,6 +63,40 @@ export interface LevelUpEvent {
   timestamp: string;
 }
 
+export interface DailyReportEntry {
+  date: ISODateString;
+  revenue: number;
+  expenses: number;
+  profit: number;
+  passengers: number;
+}
+
+export interface ActiveWorldScenario {
+  scenarioId: string;
+  category: string;
+  severity: 'positive' | 'warning' | 'negative';
+  titleId: string;
+  titleEn: string;
+  descriptionId: string;
+  descriptionEn: string;
+  demandMultiplier: number;
+  fuelMultiplier: number;
+  costMultiplier: number;
+  daysRemaining: number;
+  totalDays: number;
+  startedAt: ISODateString;
+}
+
+export interface RouteCoverageAlert {
+  routeId: string;
+  flightNumber: string;
+  originIata: string;
+  destIata: string;
+  distanceKm: number;
+  reason: 'maintenance' | 'grounded' | 'unassigned';
+  affectedRegistrations: string[];
+}
+
 export interface AirlineSubsidiary {
   id: string;
   name: string;
@@ -118,9 +152,14 @@ export interface GameState {
   loans: Loan[];
   transactions: Transaction[];
   monthlyReports: FinancialReport[];
+  dailyReports?: DailyReportEntry[];
   currentMonthAccumulator: MonthlyAccumulator;
   notifications: GameNotification[];
   events: GameEvent[];
+  activeScenario?: ActiveWorldScenario | null;
+  pendingScenarioPopup?: ActiveWorldScenario | null;
+  daysSinceLastScenario?: number;
+  routeCoverageAlerts?: RouteCoverageAlert[];
   fuelPrice: number;         // USD per liter
   economyIndex: number;      // 0.7 - 1.3 (1.0 = normal)
   autoMaintenance: boolean;

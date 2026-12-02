@@ -1,25 +1,30 @@
 'use client';
 // src/components/screens/FinanceScreen.tsx
 import { useState } from 'react';
-import { TrendingUp, CreditCard, PieChart, BarChart3, Scale } from 'lucide-react';
+import { TrendingUp, CreditCard, PieChart, BarChart3, Scale, DollarSign, Wallet, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import {
   BarChart, Bar, PieChart as RPieChart, Pie, Cell,
   Tooltip as RTooltip, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Legend,
 } from 'recharts';
 import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
+import { StatCard } from '../ui/StatCard';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { ConfirmModal } from '../ui/ConfirmModal';
 import { ProgressBar } from '../ui/ProgressBar';
 import BalanceSheet from '../finance/BalanceSheet';
 import { useFinancials } from '../../hooks/useFinancials';
 import { useGameStore } from '../../store/gameStore';
+import { useUIStore } from '../../store/uiStore';
 import { formatCurrency, formatPercentage, cn } from '../../lib/utils';
 import { LOAN_OPTIONS } from '../../data/gameConfig';
 import { useTranslation } from '../../lib/i18n';
 
 export function FinanceScreen() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const isId = language === 'id';
   const [activeTab, setActiveTab] = useState('pl');
+  const [confirmPayoffLoanId, setConfirmPayoffLoanId] = useState<string | null>(null);
 
   const tabs = [
     { id: 'pl', label: t('tabPL'), icon: TrendingUp },
@@ -49,6 +54,15 @@ export function FinanceScreen() {
     acc,
   } = useFinancials();
   const { takeLoan, repayLoan } = useGameStore();
+  const routes = useGameStore((s) => s.routes);
+  const setView = useUIStore((s) => s.setView);
+  const selectRoute = useUIStore((s) => s.selectRoute);
+
+  const operatingMarginPct = totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 1000) / 10 : 0;
+  const sortedRoutesByProfit = [...routes]
+    .filter((r) => r.status === 'active')
+    .sort((a, b) => b.monthlyProfit - a.monthlyProfit);
+  const payoffLoan = loans.find((l) => l.id === confirmPayoffLoanId) ?? null;
 
   const selectedTerm = LOAN_OPTIONS[loanTermIdx];
   const monthlyPayment =
@@ -60,13 +74,23 @@ export function FinanceScreen() {
   const ancRev = currentMonthReport?.ancillaryRevenue ?? acc.ancillaryRevenue;
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-5 max-w-[1600px] mx-auto">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100">{t('financeTitle')}</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {t('companyValuation')}: <span className="text-blue-400 font-semibold">{formatCurrency(companyValuation, 'USD', true)}</span>
-          </p>
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E4ED8] to-[#2563EB] flex items-center justify-center shadow-[0_6px_18px_rgba(37,99,235,0.4)] shrink-0">
+            <Scale className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h1 className="text-xl font-extrabold text-slate-100 tracking-tight">{t('financeTitle')}</h1>
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+              {t('companyValuation')}: <span className="text-[#60A5FA] font-mono font-bold">{formatCurrency(companyValuation, 'USD', true)}</span>
+              {' · '}
+              <span>{isId ? 'Margin Operasi' : 'Operating Margin'}: </span>
+              <span className={cn('font-mono font-bold', operatingMarginPct >= 0 ? 'text-emerald-400' : 'text-red-400')}>
+                {operatingMarginPct >= 0 ? '+' : ''}{operatingMarginPct}%
+              </span>
+            </p>
+          </div>
         </div>
         <Button variant="primary" onClick={() => setShowLoanModal(true)}>
           <CreditCard className="w-4 h-4" /> {t('takeLoanBtn')}
@@ -74,24 +98,39 @@ export function FinanceScreen() {
       </div>
 
       {/* Quick stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[
-          { label: t('kpiCash'), value: formatCurrency(cash, 'USD', true), color: cash >= 0 ? 'text-emerald-400' : 'text-red-400' },
-          { label: t('kpiRevenue'), value: formatCurrency(totalRevenue, 'USD', true), color: 'text-blue-400' },
-          { label: t('kpiExpenses'), value: formatCurrency(totalExpenses, 'USD', true), color: 'text-red-400' },
-          { label: t('kpiNetProfit'), value: formatCurrency(netProfit, 'USD', true), color: netProfit >= 0 ? 'text-emerald-400' : 'text-red-400' },
-        ].map(s => (
-          <Card key={s.label}>
-            <CardBody className="p-4">
-              <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">{s.label}</p>
-              <p className={cn('text-xl font-bold font-mono', s.color)}>{s.value}</p>
-            </CardBody>
-          </Card>
-        ))}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          label={t('kpiCash')}
+          value={formatCurrency(cash, 'USD', true)}
+          icon={<Wallet className="w-5 h-5 text-emerald-400" />}
+          iconBg="bg-emerald-950/60 border border-emerald-500/35"
+          valueColor={cash >= 0 ? 'text-emerald-400' : 'text-red-400'}
+        />
+        <StatCard
+          label={t('kpiRevenue')}
+          value={formatCurrency(totalRevenue, 'USD', true)}
+          icon={<TrendingUp className="w-5 h-5 text-[#60A5FA]" />}
+          iconBg="bg-[#1E4ED8]/25 border border-[#3B82F6]/35"
+          valueColor="text-[#60A5FA]"
+        />
+        <StatCard
+          label={t('kpiExpenses')}
+          value={formatCurrency(totalExpenses, 'USD', true)}
+          icon={<BarChart3 className="w-5 h-5 text-rose-400" />}
+          iconBg="bg-rose-950/60 border border-rose-500/35"
+          valueColor="text-rose-400"
+        />
+        <StatCard
+          label={t('kpiNetProfit')}
+          value={`${netProfit >= 0 ? '+' : ''}${formatCurrency(netProfit, 'USD', true)}`}
+          icon={<DollarSign className="w-5 h-5 text-[#FBBF24]" />}
+          iconBg="bg-amber-950/60 border border-[#FBBF24]/35"
+          valueColor={netProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}
+        />
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-1 bg-[#111827] border border-[#1e293b] p-1 rounded-xl w-fit">
+      <div className="flex flex-wrap gap-1 bg-[#0A1328] border border-[#1E2D4F] p-1 rounded-xl w-fit">
         {tabs.map(tab => (
           <button
             key={tab.id}
@@ -107,16 +146,17 @@ export function FinanceScreen() {
         ))}
       </div>
 
-      {/* P&L */}
+      {/* P&L + Per-Route Profitability Desk */}
       {activeTab === 'pl' && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Profit & Loss Statement</CardTitle>
-            <span className="text-xs text-slate-500">
-              {currentMonthReport ? currentMonthReport.monthLabel : 'Current Run-Rate Estimate'}
-            </span>
-          </CardHeader>
-          <CardBody className="p-0 overflow-x-auto">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <Card className="lg:col-span-7">
+            <CardHeader>
+              <CardTitle>Profit & Loss Statement</CardTitle>
+              <span className="text-xs text-slate-500">
+                {currentMonthReport ? currentMonthReport.monthLabel : 'Current Run-Rate Estimate'}
+              </span>
+            </CardHeader>
+            <CardBody className="p-0 overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[#1e293b]">
@@ -181,8 +221,60 @@ export function FinanceScreen() {
                 </tr>
               </tbody>
             </table>
-          </CardBody>
-        </Card>
+            </CardBody>
+          </Card>
+
+          <Card className="lg:col-span-5">
+            <CardHeader>
+              <CardTitle>{isId ? 'Kontribusi Profit per Rute' : 'Route Profitability Ranking'}</CardTitle>
+              <span className="text-xs font-mono text-slate-400">{sortedRoutesByProfit.length} {isId ? 'rute aktif' : 'active'}</span>
+            </CardHeader>
+            <CardBody className="space-y-2.5 max-h-[520px] overflow-y-auto">
+              {sortedRoutesByProfit.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-8">
+                  {isId ? 'Belum ada rute aktif untuk dianalisis.' : 'No active routes to analyze yet.'}
+                </p>
+              ) : (
+                sortedRoutesByProfit.map((r) => {
+                  const isProfit = r.monthlyProfit >= 0;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        selectRoute(r.id);
+                        setView('routes');
+                      }}
+                      className="w-full text-left rounded-xl bg-[#0A1328] border border-[#1E2D4F] hover:border-[#3B82F6]/60 p-3 transition-all flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-[#60A5FA]">{r.flightNumber}</span>
+                          <span className="text-xs font-bold text-slate-100 truncate">
+                            {r.originIata} → {r.destIata}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          LF {Math.round(r.loadFactor * 100)}% · Rev {formatCurrency(r.monthlyRevenue, 'USD', true)}/mo
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0 flex items-center gap-1.5">
+                        {isProfit ? (
+                          <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <ArrowDownRight className="w-3.5 h-3.5 text-rose-400" />
+                        )}
+                        <span className={cn('font-mono text-xs font-bold', isProfit ? 'text-emerald-400' : 'text-rose-400')}>
+                          {isProfit ? '+' : ''}{formatCurrency(r.monthlyProfit, 'USD', true)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </CardBody>
+          </Card>
+        </div>
       )}
 
       {/* Cash Flow */}
@@ -265,7 +357,7 @@ export function FinanceScreen() {
                         size="xs"
                         variant="success"
                         disabled={cash < loan.remainingBalance}
-                        onClick={() => repayLoan(loan.id, loan.remainingBalance)}
+                        onClick={() => setConfirmPayoffLoanId(loan.id)}
                       >
                         Pay Off
                       </Button>
@@ -340,6 +432,31 @@ export function FinanceScreen() {
           monthlyNetProfit={netProfit}
         />
       )}
+
+      {/* Confirm Early Loan Payoff */}
+      <ConfirmModal
+        isOpen={!!payoffLoan}
+        onClose={() => setConfirmPayoffLoanId(null)}
+        onConfirm={() => {
+          if (payoffLoan) repayLoan(payoffLoan.id, payoffLoan.remainingBalance);
+        }}
+        title={isId ? 'Lunasi Pinjaman Sekaligus?' : 'Pay Off Loan in Full?'}
+        description={
+          payoffLoan
+            ? `Melunasi pinjaman dari ${payoffLoan.lender} akan langsung memotong saldo kas Anda sebesar sisa pokok pinjaman.`
+            : ''
+        }
+        confirmLabel={isId ? 'Ya, Lunasi Pinjaman' : 'Confirm Pay Off'}
+        variant="amber"
+        impacts={
+          payoffLoan
+            ? [
+                { label: isId ? 'Total Pelunasan' : 'Payoff Amount', value: `-${formatCurrency(payoffLoan.remainingBalance)}`, tone: 'loss' },
+                { label: isId ? 'Penghematan Cicilan/Bln' : 'Monthly Payment Freed', value: `+${formatCurrency(payoffLoan.monthlyPayment)}/mo`, tone: 'gain' },
+              ]
+            : []
+        }
+      />
 
       {/* Loan Modal */}
       <Modal

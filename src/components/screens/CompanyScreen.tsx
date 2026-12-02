@@ -1,16 +1,18 @@
 'use client';
 // src/components/screens/CompanyScreen.tsx
-import { useState } from 'react';
-import { Briefcase, Award, TrendingUp, Star, Users, Sliders, Lock, Building } from 'lucide-react';
+import { useState, useRef } from 'react';
+import { Briefcase, Award, TrendingUp, Star, Users, Sliders, Lock, Building, Camera, Trash2 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
 import { Button } from '../ui/Button';
 import { useGameStore } from '../../store/gameStore';
+import { useAuthStore } from '../../store/authStore';
 import { useFinancials } from '../../hooks/useFinancials';
 import { useFleet } from '../../hooks/useFleet';
 import { useRoutes } from '../../hooks/useRoutes';
 import { isFeatureUnlocked } from '../../engine/LevelSystem';
+import { compressImageFile } from '../../lib/imageUpload';
 import { formatCurrency, dateToGameDate, cn } from '../../lib/utils';
 import { STAGE_REQUIREMENTS } from '../../data/gameConfig';
 import { useTranslation } from '../../lib/i18n';
@@ -39,8 +41,44 @@ export function CompanyScreen() {
   const [marketingDraft, setMarketingDraft] = useState(airline?.marketingBudgetMonthly ?? 25_000);
   const [subName, setSubName] = useState('');
   const [subFocus, setSubFocus] = useState<'regional' | 'low_cost' | 'cargo'>('regional');
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const airlinePhotoInputRef = useRef<HTMLInputElement>(null);
+  const ceoPhotoInputRef = useRef<HTMLInputElement>(null);
+  const user = useAuthStore((s) => s.user);
+  const localAvatarUrl = useAuthStore((s) => s.localAvatarUrl);
+  const updateAvatar = useAuthStore((s) => s.updateAvatar);
+  const ceoAvatarUrl = user?.avatarUrl || localAvatarUrl;
   const subsidiariesUnlocked = isFeatureUnlocked('subsidiaries', playerLevel, isSandboxMode);
   const isId = language === 'id';
+
+  const handleAirlineLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setUploadError(null);
+      const dataUrl = await compressImageFile(file, 256);
+      updateAirlineProfile({ logoUrl: dataUrl });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Gagal upload foto maskapai.');
+    }
+  };
+
+  const handleCeoAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setUploadError(null);
+      const dataUrl = await compressImageFile(file, 256);
+      const res = await updateAvatar(dataUrl);
+      if (!res.ok) {
+        setUploadError(isId ? 'Gagal menyimpan foto profil.' : 'Failed to save profile photo.');
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Gagal upload foto profil.');
+    }
+  };
 
   if (!airline) {
     return (
@@ -80,12 +118,41 @@ export function CompanyScreen() {
       <Card className="relative overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-blue-900/20 to-cyan-900/10 pointer-events-none" />
         <CardBody className="p-6 md:p-8">
+          <input
+            ref={airlinePhotoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={handleAirlineLogoUpload}
+            className="hidden"
+          />
+          <input
+            ref={ceoPhotoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={handleCeoAvatarUpload}
+            className="hidden"
+          />
+
           <div className="flex items-center gap-6 flex-wrap">
-            <div
-              className="w-20 h-20 rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow-lg shrink-0"
-              style={{ background: `linear-gradient(135deg, ${airline.logoColor}, #06b6d4)` }}
-            >
-              {airline.iataCode}
+            <div className="relative group shrink-0">
+              <div
+                className="w-20 h-20 rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow-lg overflow-hidden border border-white/15"
+                style={{ background: `linear-gradient(135deg, ${airline.logoColor}, #06b6d4)` }}
+              >
+                {airline.logoUrl ? (
+                  <img src={airline.logoUrl} alt={airline.name} className="w-full h-full object-cover" />
+                ) : (
+                  airline.iataCode
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => airlinePhotoInputRef.current?.click()}
+                title={isId ? 'Upload Foto / Logo Maskapai' : 'Upload Airline Photo'}
+                className="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-500 text-white border border-white/20 flex items-center justify-center shadow-lg transition-transform hover:scale-105"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
             </div>
             <div className="flex-1 min-w-0">
               <h2 className="text-2xl font-bold text-white">{airline.name}</h2>
@@ -95,6 +162,45 @@ export function CompanyScreen() {
                 <span className="text-sm text-slate-400">Hub: <span className="text-blue-400 font-semibold">{airline.hubIata}</span></span>
                 <span className="text-sm text-slate-400">Founded: <span className="text-slate-200">{dateToGameDate(new Date(airline.foundedDate))}</span></span>
               </div>
+              <div className="flex flex-wrap items-center gap-2 mt-3">
+                <Button size="xs" variant="outline" onClick={() => airlinePhotoInputRef.current?.click()}>
+                  <Camera className="w-3.5 h-3.5" /> {isId ? 'Upload Foto Maskapai' : 'Airline Photo'}
+                </Button>
+                {airline.logoUrl && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => updateAirlineProfile({ logoUrl: '' })}
+                    className="text-rose-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> {isId ? 'Hapus Foto Maskapai' : 'Remove'}
+                  </Button>
+                )}
+                <div className="h-4 w-px bg-[#1E2D4F] hidden sm:block" />
+                <div className="flex items-center gap-2">
+                  {ceoAvatarUrl && (
+                    <img
+                      src={ceoAvatarUrl}
+                      alt="CEO"
+                      className="w-6 h-6 rounded-full object-cover border border-sky-400/50"
+                    />
+                  )}
+                  <Button size="xs" variant="outline" onClick={() => ceoPhotoInputRef.current?.click()}>
+                    <Camera className="w-3.5 h-3.5" /> {isId ? 'Upload Foto Profil CEO' : 'CEO Photo'}
+                  </Button>
+                  {ceoAvatarUrl && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => updateAvatar(null)}
+                      className="text-rose-400 hover:text-rose-300"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {uploadError && <p className="text-xs text-rose-400 mt-2">{uploadError}</p>}
             </div>
             <div className="text-right">
               <p className="text-xs text-slate-500 uppercase tracking-wider mb-1">{t('companyValuation')}</p>

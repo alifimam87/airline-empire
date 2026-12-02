@@ -17,6 +17,7 @@ export type AuthTab = 'login' | 'register' | 'account';
 
 interface AuthStore {
   user: AuthUser | null;
+  localAvatarUrl: string | null;
   googleConfigured: boolean;
   loading: boolean;
   initialized: boolean;
@@ -30,6 +31,7 @@ interface AuthStore {
   login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
   setPassword: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  updateAvatar: (avatarUrl: string | null) => Promise<{ ok: boolean; error?: string }>;
   unlinkGoogle: () => Promise<{ ok: boolean; error?: string }>;
   saveToCloud: (state: GameState, slot?: number) => Promise<boolean>;
   loadFromCloud: () => Promise<GameState | null>;
@@ -41,6 +43,8 @@ interface AuthStore {
 
 export const useAuthStore = create<AuthStore>((set, get) => ({
   user: null,
+  localAvatarUrl:
+    typeof window !== 'undefined' ? window.localStorage.getItem('airline-empire-ceo-avatar') : null,
   googleConfigured: false,
   loading: false,
   initialized: false,
@@ -134,6 +138,37 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       const data = (await res.json()) as { user?: AuthUser; error?: string };
       if (!res.ok || !data.user) {
         return { ok: false, error: data.error || 'UNLINK_FAILED' };
+      }
+      set({ user: data.user });
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'NETWORK_ERROR' };
+    }
+  },
+
+  updateAvatar: async (avatarUrl) => {
+    if (typeof window !== 'undefined') {
+      if (avatarUrl) {
+        window.localStorage.setItem('airline-empire-ceo-avatar', avatarUrl);
+      } else {
+        window.localStorage.removeItem('airline-empire-ceo-avatar');
+      }
+    }
+    set({ localAvatarUrl: avatarUrl });
+
+    if (!get().user) {
+      return { ok: true };
+    }
+
+    try {
+      const res = await fetch('/api/auth/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ avatarUrl }),
+      });
+      const data = (await res.json()) as { user?: AuthUser; error?: string };
+      if (!res.ok || !data.user) {
+        return { ok: false, error: data.error || 'UPLOAD_FAILED' };
       }
       set({ user: data.user });
       return { ok: true };

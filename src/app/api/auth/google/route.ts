@@ -2,7 +2,7 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, resolveAppOrigin } from '@/lib/server/requestAuth';
-import { isGoogleOAuthConfigured, OAUTH_STATE_COOKIE_NAME } from '@/lib/server/session';
+import { getAuthCookieOptions, isGoogleOAuthConfigured, OAUTH_STATE_COOKIE_NAME } from '@/lib/server/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,11 +30,6 @@ export async function GET(req: NextRequest) {
   authUrl.searchParams.set('state', stateToken);
 
   const res = NextResponse.redirect(authUrl.toString());
-  res.cookies.set(OAUTH_STATE_COOKIE_NAME, stateToken, {
-    httpOnly: true,
-    sameSite: 'lax',
-    path: '/',
-    maxAge: 600,
-  });
+  res.cookies.set(OAUTH_STATE_COOKIE_NAME, stateToken, getAuthCookieOptions(600));
   return res;
 }

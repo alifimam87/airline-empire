@@ -1,6 +1,6 @@
 'use client';
 // src/components/auth/AuthModal.tsx
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import {
   User,
   Mail,
@@ -13,12 +13,14 @@ import {
   Link2,
   Unlink,
   Info,
+  Camera,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { useAuthStore } from '../../store/authStore';
 import { useGameStore } from '../../store/gameStore';
 import { useTranslation } from '../../lib/i18n';
+import { compressImageFile } from '../../lib/imageUpload';
 import { cn } from '../../lib/utils';
 
 function GoogleLogo({ className = 'w-4 h-4' }: { className?: string }) {
@@ -55,6 +57,7 @@ const ERROR_MESSAGES: Record<'id' | 'en', Record<string, string>> = {
     GOOGLE_ALREADY_LINKED: 'Akun Google tersebut sudah tertaut ke akun lain.',
     SET_PASSWORD_FIRST: 'Atur kata sandi dulu sebelum memutuskan akun Google agar tidak terkunci.',
     MISSING_FIELDS: 'Mohon isi email dan kata sandi.',
+    TOO_MANY_REQUESTS: 'Terlalu banyak percobaan. Silakan tunggu beberapa menit lalu coba lagi.',
     NETWORK_ERROR: 'Koneksi ke server gagal.',
   },
   en: {
@@ -67,6 +70,7 @@ const ERROR_MESSAGES: Record<'id' | 'en', Record<string, string>> = {
     GOOGLE_ALREADY_LINKED: 'That Google account is already linked to another player.',
     SET_PASSWORD_FIRST: 'Please set an account password before unlinking Google.',
     MISSING_FIELDS: 'Please fill in email and password.',
+    TOO_MANY_REQUESTS: 'Too many attempts. Please wait a few minutes and try again.',
     NETWORK_ERROR: 'Network request failed.',
   },
 };
@@ -86,6 +90,7 @@ export default function AuthModal() {
     login,
     logout,
     setPassword,
+    updateAvatar,
     unlinkGoogle,
     saveToCloud,
     loadFromCloud,
@@ -99,6 +104,30 @@ export default function AuthModal() {
   const [password, setPasswordValue] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setBusy(true);
+      const dataUrl = await compressImageFile(file, 256);
+      const res = await updateAvatar(dataUrl);
+      if (res.ok) {
+        setAuthNotice({
+          type: 'success',
+          text: language === 'id' ? 'Foto profil berhasil diperbarui.' : 'Profile photo updated.',
+        });
+      } else {
+        setAuthNotice({ type: 'error', text: errText(res.error) });
+      }
+    } catch (err) {
+      setAuthNotice({ type: 'error', text: err instanceof Error ? err.message : 'Upload gagal.' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const errText = (code?: string) =>
     (code && ERROR_MESSAGES[language][code]) ||
@@ -371,17 +400,35 @@ export default function AuthModal() {
           /* Signed-in Account Profile & Google Linking */
           <div className="space-y-4">
             <div className="flex items-center gap-3.5 bg-[#0a0f1e] border border-[#1e293b] rounded-xl p-4">
-              {user.avatarUrl ? (
-                <img
-                  src={user.avatarUrl}
-                  alt={user.name}
-                  className="w-12 h-12 rounded-full border border-[#1e293b] object-cover shrink-0"
-                />
-              ) : (
-                <div className="w-12 h-12 rounded-full bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-300 font-bold text-lg shrink-0">
-                  {user.name.slice(0, 2).toUpperCase()}
-                </div>
-              )}
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleAvatarUpload}
+                className="hidden"
+              />
+              <div className="relative shrink-0">
+                {user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.name}
+                    className="w-12 h-12 rounded-full border border-[#1e293b] object-cover"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-300 font-bold text-lg">
+                    {user.name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => avatarInputRef.current?.click()}
+                  title={language === 'id' ? 'Upload Foto Profil' : 'Upload Profile Photo'}
+                  className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-blue-600 hover:bg-blue-500 text-white border border-white/20 flex items-center justify-center"
+                >
+                  <Camera className="w-3 h-3" />
+                </button>
+              </div>
               <div className="min-w-0 flex-1">
                 <p className="font-semibold text-slate-100 truncate">{user.name}</p>
                 <p className="text-xs text-slate-400 truncate">{user.email}</p>

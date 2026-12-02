@@ -3,19 +3,20 @@
 @tailwind utilities;
 
 :root {
-  --bg-primary: #0a0f1e;
-  --bg-secondary: #0d1529;
-  --bg-card: #111827;
-  --bg-hover: #1a2235;
-  --surface-elevated: #0d1529;
-  --border: #1e293b;
-  --border-subtle: #1e293b;
-  --border-bright: #2d3f5e;
-  --text-primary: #e2e8f0;
+  --bg-primary: #081126;
+  --bg-secondary: #0b152e;
+  --bg-card: #0e1832;
+  --bg-hover: #172546;
+  --surface-elevated: #0d1730;
+  --border: #1e2d4f;
+  --border-subtle: #1e2d4f;
+  --border-bright: #334a78;
+  --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
-  --text-muted: #475569;
-  --accent-blue: #3b82f6;
-  --accent-cyan: #06b6d4;
+  --text-muted: #64748b;
+  --accent-blue: #2563eb;
+  --accent-cyan: #60a5fa;
+  --accent-gold: #fbbf24;
   --accent-green: #10b981;
   --accent-red: #ef4444;
   --accent-amber: #f59e0b;
@@ -23,15 +24,41 @@
 }
 
 html {
-  background: #0a0f1e;
+  background: #081126;
   color-scheme: dark;
 }
 
 body {
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-family: 'Inter', sans-serif;
+  font-family: var(--font-jakarta), 'Plus Jakarta Sans', system-ui, sans-serif;
   overflow: hidden;
+}
+
+/* Keep the full-bleed dark aviation front portal & dark photo banners crisp regardless of Light Mode overrides */
+html[data-theme='light'] .hero-aviation-portal,
+html[data-theme='light'] .hero-aviation-portal .hero-force-light-ink,
+html[data-theme='light'] .photo-card-dark,
+html[data-theme='light'] .photo-card-dark .photo-card-ink {
+  color: #f8fafc !important;
+}
+html[data-theme='light'] .hero-aviation-portal .hero-force-muted,
+html[data-theme='light'] .photo-card-dark .photo-card-muted {
+  color: #cbd5e1 !important;
+}
+html[data-theme='light'] .hero-aviation-portal .hero-force-subtle,
+html[data-theme='light'] .photo-card-dark .photo-card-subtle {
+  color: #94a3b8 !important;
+}
+html[data-theme='light'] .photo-card-dark .photo-card-gold {
+  color: #fbbf24 !important;
+}
+html[data-theme='light'] .photo-card-dark .photo-card-sky {
+  color: #60a5fa !important;
+}
+html[data-theme='light'] .hero-aviation-portal input,
+html[data-theme='light'] .hero-aviation-portal select {
+  color: #f8fafc !important;
 }
 
 /* ─── Custom Scrollbar ─── */
@@ -267,30 +294,81 @@ html[data-theme='light'] .animated-sky {
 
 /* Light Surfaces */
 html[data-theme='light'] .bg-\[\#060d1a\],
+html[data-theme='light'] .bg-\[\#081126\],
+html[data-theme='light'] .bg-\[\#081126\]\/60,
+html[data-theme='light'] .bg-\[\#081126\]\/65,
+html[data-theme='light'] .bg-\[\#081126\]\/70,
+html[data-theme='light'] .bg-\[\#081126\]\/75,
+html[data-theme='light'] .bg-\[\#081126\]\/80,
+html[data-theme='light'] .bg-\[\#081126\]\/85,
+html[data-theme='light'] .bg-\[\#0A1224\],
 html[data-theme='light'] .bg-\[\#0a0f1e\],
 html[data-theme='light'] .bg-\[\#0a0f1e\]\/50,
+html[data-theme='light'] .bg-\[\#0a0f1e\]\/60,
+html[data-theme='light'] .bg-\[\#0a0f1e\]\/70,
 html[data-theme='light'] .bg-\[\#0a0f1e\]\/80,
-html[data-theme='light'] .bg-\[\#0a0f1e\]\/90 {
+html[data-theme='light'] .bg-\[\#0a0f1e\]\/90,
+html[data-theme='light'] .bg-slate-950 {
   background-color: #f1f5f9 !important;
 }
 
+html[data-theme='light'] .bg-\[\#0A1328\],
+html[data-theme='light'] .bg-\[\#0A1328\]\/45,
+html[data-theme='light'] .bg-\[\#0A1328\]\/70,
+html[data-theme='light'] .bg-\[\#0A1328\]\/80,
+html[data-theme='light'] .bg-\[\#0A1328\]\/90,
+html[data-theme='light'] .bg-\[\#0A1328\]\/95,
+html[data-theme='light'] .bg-\[\#0b1630\]\/75,
+html[data-theme='light'] .bg-\[\#0b1630\]\/80,
+html[data-theme='light'] .bg-\[\#0c1631\],
+html[data-theme='light'] .bg-\[\#0c1631\]\/70,
+html[data-theme='light'] .bg-\[\#0c1631\]\/72,
+html[data-theme='light'] .bg-\[\#0c1631\]\/80,
+html[data-theme='light'] .bg-\[\#0c1631\]\/85,
+html[data-theme='light'] .bg-\[\#0c1631\]\/90,
 html[data-theme='light'] .bg-\[\#0d1529\],
 html[data-theme='light'] .bg-\[\#0d1529\]\/60,
+html[data-theme='light'] .bg-\[\#0d1529\]\/70,
 html[data-theme='light'] .bg-\[\#0d1529\]\/80,
 html[data-theme='light'] .bg-\[\#0d1529\]\/85,
-html[data-theme='light'] .bg-\[\#0d1529\]\/90 {
-  background-color: rgba(255, 255, 255, 0.97) !important;
+html[data-theme='light'] .bg-\[\#0d1529\]\/90,
+html[data-theme='light'] .bg-\[\#0d1529\]\/92,
+html[data-theme='light'] .bg-\[\#0d1529\]\/95,
+html[data-theme='light'] .bg-\[\#0D162B\],
+html[data-theme='light'] .bg-\[\#0D162B\]\/90,
+html[data-theme='light'] .bg-\[\#0D162B\]\/95 {
+  background-color: rgba(255, 255, 255, 0.98) !important;
 }
 
+html[data-theme='light'] .bg-\[\#0E1832\],
+html[data-theme='light'] .bg-\[\#0e172f\],
+html[data-theme='light'] .bg-\[\#0E172F\],
+html[data-theme='light'] .bg-\[\#0e172f\]\/90,
+html[data-theme='light'] .bg-\[\#0b152e\],
+html[data-theme='light'] .bg-\[\#0c162d\],
+html[data-theme='light'] .bg-\[\#071022\],
+html[data-theme='light'] .bg-\[\#091326\],
+html[data-theme='light'] .bg-\[\#0E1933\],
+html[data-theme='light'] .bg-\[\#0F1B36\],
+html[data-theme='light'] .bg-\[\#0F1B36\]\/90,
 html[data-theme='light'] .bg-\[\#111827\],
 html[data-theme='light'] .bg-\[\#111827\]\/80,
 html[data-theme='light'] .bg-\[\#0d1424\] {
   background-color: #ffffff !important;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
 }
 
+html[data-theme='light'] .bg-\[\#122042\],
+html[data-theme='light'] .bg-\[\#14203B\],
+html[data-theme='light'] .bg-\[\#172546\],
+html[data-theme='light'] .bg-\[\#172546\]\/50,
+html[data-theme='light'] .bg-\[\#17274D\],
 html[data-theme='light'] .bg-\[\#1a2235\],
+html[data-theme='light'] .bg-\[\#1a2235\]\/35,
 html[data-theme='light'] .bg-\[\#1a2235\]\/60,
+html[data-theme='light'] .bg-\[\#1e293b\],
+html[data-theme='light'] .bg-\[\#1e293b\]\/30,
+html[data-theme='light'] .bg-\[\#1E2D4F\],
 html[data-theme='light'] .bg-slate-900,
 html[data-theme='light'] .bg-slate-900\/50,
 html[data-theme='light'] .bg-slate-800,
@@ -299,6 +377,8 @@ html[data-theme='light'] .bg-slate-700 {
   background-color: #e2e8f0 !important;
 }
 
+html[data-theme='light'] .hover\:bg-\[\#14203B\]:hover,
+html[data-theme='light'] .hover\:bg-\[\#172546\]:hover,
 html[data-theme='light'] .hover\:bg-\[\#1a2235\]:hover,
 html[data-theme='light'] .hover\:bg-\[\#1a2235\]\/60:hover,
 html[data-theme='light'] .hover\:bg-\[\#1e293b\]:hover,
@@ -309,6 +389,11 @@ html[data-theme='light'] .hover\:bg-slate-600:hover {
 }
 
 /* Light Borders & Dividers */
+html[data-theme='light'] .border-\[\#1E2D4F\],
+html[data-theme='light'] .border-\[\#1E2D4F\]\/70,
+html[data-theme='light'] .border-\[\#253761\],
+html[data-theme='light'] .border-\[\#2D4068\],
+html[data-theme='light'] .border-\[\#334A78\],
 html[data-theme='light'] .border-\[\#1e293b\],
 html[data-theme='light'] .border-\[\#2d3f5e\],
 html[data-theme='light'] .border-slate-800,
@@ -353,8 +438,12 @@ html[data-theme='light'] ::placeholder {
 
 /* Light Typography (WCAG AA high-contrast ink on white/light surfaces) */
 html[data-theme='light'] .text-slate-100,
+html[data-theme='light'] .text-\[\#f1f5f9\],
 html[data-theme='light'] .text-\[\#e2e8f0\] {
   color: #0f172a !important;
+}
+html[data-theme='light'] .text-\[\#60A5FA\] {
+  color: #1d4ed8 !important;
 }
 html[data-theme='light'] .text-slate-200 {
   color: #1e293b !important;
@@ -506,4 +595,41 @@ html[data-theme='light'] .from-blue-900\/50 {
 }
 html[data-theme='light'] .to-cyan-900\/40 {
   --tw-gradient-to: #cffafe var(--tw-gradient-to-position) !important;
+}
+
+/* Re-assert dark photo banners & front portal ink AFTER all Light Mode text/surface overrides */
+html[data-theme='light'] .hero-aviation-portal,
+html[data-theme='light'] .hero-aviation-portal .hero-force-light-ink,
+html[data-theme='light'] .photo-card-dark,
+html[data-theme='light'] .photo-card-dark .photo-card-ink {
+  color: #f8fafc !important;
+}
+html[data-theme='light'] .photo-card-dark {
+  background-color: #070F22 !important;
+}
+html[data-theme='light'] .hero-aviation-portal .hero-force-muted,
+html[data-theme='light'] .photo-card-dark .photo-card-muted {
+  color: #cbd5e1 !important;
+}
+html[data-theme='light'] .hero-aviation-portal .hero-force-subtle,
+html[data-theme='light'] .photo-card-dark .photo-card-subtle {
+  color: #94a3b8 !important;
+}
+html[data-theme='light'] .photo-card-dark .photo-card-gold {
+  color: #fbbf24 !important;
+}
+html[data-theme='light'] .photo-card-dark .photo-card-sky {
+  color: #60a5fa !important;
+}
+html[data-theme='light'] .photo-card-dark .bg-\[\#081126\]\/85,
+html[data-theme='light'] .photo-card-dark .bg-\[\#0A1328\]\/90 {
+  background-color: rgba(8, 17, 38, 0.9) !important;
+}
+html[data-theme='light'] .photo-card-dark .text-slate-100,
+html[data-theme='light'] .photo-card-dark .text-slate-200,
+html[data-theme='light'] .photo-card-dark .text-white {
+  color: #f8fafc !important;
+}
+html[data-theme='light'] .photo-card-dark .text-slate-400 {
+  color: #94a3b8 !important;
 }

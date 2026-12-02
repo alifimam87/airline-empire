@@ -129,6 +129,22 @@ export function updateUserPassword(userId: string, newPassword: string): UserRec
   return users[idx];
 }
 
+/** Update or clear a user's profile avatar data URL. */
+export function updateUserAvatar(userId: string, avatarUrl: string | null): UserRecord | null {
+  const users = readUsers();
+  const idx = users.findIndex((u) => u.id === userId);
+  if (idx === -1) return null;
+  const updated: UserRecord = { ...users[idx], updatedAt: new Date().toISOString() };
+  if (avatarUrl) {
+    updated.avatarUrl = avatarUrl;
+  } else {
+    delete updated.avatarUrl;
+  }
+  users[idx] = updated;
+  writeUsers(users);
+  return updated;
+}
+
 /** Link a Google profile to an existing logged-in user. */
 export function linkGoogleToUser(
   userId: string,

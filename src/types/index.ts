@@ -117,6 +117,8 @@ export interface Aircraft {
   // Assignment & Scheduling
   routeId: UUID | null;
   assignedRouteId: UUID | null;
+  assignedRouteIds?: UUID[];
+  temporarySubstituteRouteIds?: UUID[];
   assignedRouteLabel?: string;
   preferredDepartureHour?: number; // 0..23.75 (default 7 = 07:00)
   preferredReturnHour?: number | null; // Optional fixed return departure hour (null = quickest turnaround)
@@ -396,6 +398,7 @@ export interface AirlineSetup {
   iataCode: string;
   slogan?: string;
   logoColor?: string;
+  logoUrl?: string;
   hubIata: IATA;
   difficulty: 'easy' | 'normal' | 'hard' | 'sandbox';
   startingCapital: number;
@@ -408,6 +411,7 @@ export interface Airline {
   iataCode: string;
   slogan: string;
   logoColor: string;
+  logoUrl?: string;
   hubIata: IATA;
   country: string;
   countryCode: string;

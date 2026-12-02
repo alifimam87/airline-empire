@@ -11,6 +11,7 @@ import { getDepartureTimeOptions, resolveRouteItinerary } from '../../engine/Fli
 import { calculateDistance, formatCurrency, dateToGameDate, cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
+import { ConfirmModal } from '../ui/ConfirmModal';
 import CabinConfigurator from './CabinConfigurator';
 
 interface AircraftDetailProps {
@@ -20,6 +21,7 @@ interface AircraftDetailProps {
 
 export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProps) {
   const [tab, setTab] = useState<'overview' | 'cabin' | 'economics' | 'maintenance' | 'assign'>('overview');
+  const [confirmAction, setConfirmAction] = useState<'sell' | 'return_lease' | null>(null);
   const [assignMode, setAssignMode] = useState<'single' | 'multileg'>(() =>
     aircraft.rotation && aircraft.rotation.waypoints.length >= 3 ? 'multileg' : 'single'
   );
@@ -30,6 +32,7 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
     assignAircraftToRoute,
     assignAircraftRotation,
     unassignAircraft,
+    unassignAircraftFromRoute,
     updateCabinConfig,
     updateAircraftDepartureHour,
     updateAircraftSchedule,
@@ -237,7 +240,7 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
                 <Button
                   variant="danger"
                   className="w-full"
-                  onClick={() => { sellAircraft(aircraft.id); onClose(); }}
+                  onClick={() => setConfirmAction('sell')}
                 >
                   <Trash2 size={14} /> Sell Aircraft ({formatCurrency(saleValue, 'USD', true)})
                 </Button>
@@ -245,12 +248,56 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
                 <Button
                   variant="danger"
                   className="w-full"
-                  onClick={() => { returnLeasedAircraft(aircraft.id); onClose(); }}
+                  onClick={() => setConfirmAction('return_lease')}
                 >
                   <Trash2 size={14} /> Return Lease (Fee: {formatCurrency(aircraft.monthlyLeaseCost * 1.5, 'USD', true)})
                 </Button>
               )}
             </div>
+
+            <ConfirmModal
+              isOpen={confirmAction !== null}
+              onClose={() => setConfirmAction(null)}
+              onConfirm={() => {
+                if (confirmAction === 'sell') {
+                  sellAircraft(aircraft.id);
+                } else if (confirmAction === 'return_lease') {
+                  returnLeasedAircraft(aircraft.id);
+                }
+                onClose();
+              }}
+              title={
+                confirmAction === 'sell'
+                  ? `Jual Pesawat ${aircraft.registration}?`
+                  : `Kembalikan Sewa ${aircraft.registration}?`
+              }
+              description={
+                confirmAction === 'sell'
+                  ? `Pesawat ${aircraft.modelName} (${aircraft.registration}) akan dijual permanen. Jika sedang bertugas di rute, pesawat akan otomatis dilepas dari jadwal.`
+                  : `Mengembalikan pesawat sewaan lebih awal akan dikenakan penalti pemutusan kontrak sebesar 1.5× biaya sewa bulanan.`
+              }
+              confirmLabel={confirmAction === 'sell' ? 'Ya, Jual Pesawat' : 'Ya, Kembalikan Sewa'}
+              impacts={
+                confirmAction === 'sell'
+                  ? [
+                      { label: 'Nilai Buku / Beli', value: formatCurrency(aircraft.currentValue), tone: 'neutral' },
+                      { label: 'Harga Jual Diterima', value: `+${formatCurrency(saleValue)}`, tone: 'gain' },
+                      {
+                        label: 'Selisih / Depresiasi Aset',
+                        value: `-${formatCurrency(Math.max(0, aircraft.currentValue - saleValue))}`,
+                        tone: 'loss',
+                      },
+                    ]
+                  : [
+                      { label: 'Biaya Sewa / Bulan', value: formatCurrency(aircraft.monthlyLeaseCost), tone: 'neutral' },
+                      {
+                        label: 'Penalti Pengembalian Dini',
+                        value: `-${formatCurrency(aircraft.monthlyLeaseCost * 1.5)}`,
+                        tone: 'loss',
+                      },
+                    ]
+              }
+            />
           </div>
         )}
 
@@ -357,11 +404,16 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
                 ) : (
                   compatibleRoutes.map(r => {
                     const countOnRoute = (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).length;
-                    const isHere = aircraft.assignedRouteId === r.id && !aircraft.rotation;
+                    const assignedToThisRoute = (r.assignedAircraftIds ?? (r.assignedAircraftId ? [r.assignedAircraftId] : [])).includes(aircraft.id);
+                    const isHere = assignedToThisRoute && !aircraft.rotation;
                     return (
                       <button
                         key={r.id}
-                        onClick={() => assignAircraftToRoute(aircraft.id, r.id)}
+                        onClick={() =>
+                          isHere
+                            ? unassignAircraftFromRoute(aircraft.id, r.id)
+                            : assignAircraftToRoute(aircraft.id, r.id, { keepExisting: true })
+                        }
                         className={`w-full text-left p-3 rounded-lg border text-xs transition-all ${
                           isHere
                             ? 'bg-sky-900/30 border-sky-600 text-sky-200'
@@ -369,8 +421,8 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
                         }`}
                       >
                         <div className="flex justify-between font-semibold">
-                          <span>{r.flightNumber}: {r.originIata} {r.isOneWay ? '→' : '↔'} {r.destIata}</span>
-                          <span>{Math.round(r.distanceKm).toLocaleString()} km</span>
+                          <span>{r.flightNumber}: {r.originIata} {r.isOneWay ? '→' : '↔'} {r.destIata} ({r.frequencyPerWeek}x/wk)</span>
+                          <span>{isHere ? '✓ Aktif (Klik untuk lepas)' : `${Math.round(r.distanceKm).toLocaleString()} km · + Multi-Assign`}</span>
                         </div>
                         <div className="flex justify-between text-slate-500 mt-1">
                           <span>{r.frequencyPerWeek}x/week · LF {Math.round(r.loadFactor * 100)}%</span>

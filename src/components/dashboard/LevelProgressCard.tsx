@@ -14,9 +14,9 @@ import type { LevelDifficultyTier } from '../../types';
 import { useTranslation } from '../../lib/i18n';
 
 const TIER_STYLES: Record<LevelDifficultyTier, { label: string; badge: string }> = {
-  easy: { label: 'Easy (Lv 1–5)', badge: 'bg-emerald-900/40 text-emerald-300 border-emerald-700/50' },
-  medium: { label: 'Medium (Lv 6–20)', badge: 'bg-amber-900/40 text-amber-300 border-amber-700/50' },
-  hard: { label: 'Hard (Lv 21–30)', badge: 'bg-red-900/40 text-red-300 border-red-700/50' },
+  easy: { label: 'Easy (Misi 1–5)', badge: 'bg-emerald-900/40 text-emerald-300 border-emerald-700/50' },
+  medium: { label: 'Medium (Misi 6–20)', badge: 'bg-amber-900/40 text-amber-300 border-amber-700/50' },
+  hard: { label: 'Hard (Misi 21–30)', badge: 'bg-red-900/40 text-red-300 border-red-700/50' },
 };
 
 function formatMetricValue(metric: string, val: number): string {
@@ -27,7 +27,8 @@ function formatMetricValue(metric: string, val: number): string {
 }
 
 export function LevelProgressCard() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const isId = language === 'id';
   const [showRoadmap, setShowRoadmap] = useState(false);
   const [tierFilter, setTierFilter] = useState<'all' | LevelDifficultyTier>('all');
 
@@ -67,7 +68,9 @@ export function LevelProgressCard() {
       <Card glow="blue">
         <CardHeader>
           <CardTitle icon={<Trophy className="w-4 h-4 text-amber-400" />}>
-            {allCompleted ? 'All 30 Levels Mastered!' : `Level ${levelDef.level}: ${levelDef.title}`}
+            {allCompleted
+              ? (isId ? 'Semua 30 Misi Karir Selesai!' : 'All 30 Career Missions Mastered!')
+              : `${isId ? 'Misi Karir' : 'Career Mission'} #${levelDef.level}: ${levelDef.title}`}
           </CardTitle>
           <div className="flex items-center gap-2">
             <span className={cn('px-2.5 py-0.5 rounded-full text-[11px] font-semibold border', tierStyle.badge)}>
@@ -180,7 +183,7 @@ export function LevelProgressCard() {
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-bold text-slate-100">
-                            Level {lvl.level}: {lvl.title}
+                            {isId ? 'Misi' : 'Mission'} #{lvl.level}: {lvl.title}
                           </span>
                           <span className={cn('px-2 py-0.5 rounded-full text-[10px] font-semibold border', style.badge)}>
                             {lvl.tier.toUpperCase()}

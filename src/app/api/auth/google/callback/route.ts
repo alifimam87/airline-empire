@@ -5,6 +5,7 @@ import { getSessionUser, resolveAppOrigin } from '@/lib/server/requestAuth';
 import { linkGoogleToUser, upsertUserFromGoogle } from '@/lib/server/authStore';
 import {
   attachSessionCookie,
+  getAuthCookieOptions,
   isGoogleOAuthConfigured,
   OAUTH_STATE_COOKIE_NAME,
 } from '@/lib/server/session';
@@ -13,7 +14,7 @@ export const dynamic = 'force-dynamic';
 
 function redirectWithClearState(url: string): NextResponse {
   const res = NextResponse.redirect(url);
-  res.cookies.set(OAUTH_STATE_COOKIE_NAME, '', { httpOnly: true, path: '/', maxAge: 0 });
+  res.cookies.set(OAUTH_STATE_COOKIE_NAME, '', getAuthCookieOptions(0));
   return res;
 }
 

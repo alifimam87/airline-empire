@@ -13,7 +13,7 @@ import {
   getDepartureTimeOptions,
   resolveRouteItinerary,
 } from '../../engine/FlightSchedule';
-import { getRouteLockReason } from '../../engine/LevelSystem';
+import { getRouteLockReason, isFeatureUnlocked } from '../../engine/LevelSystem';
 import { calculateDistance, formatCurrency, formatDuration, formatTicketPrice, USD_TO_IDR, cn } from '../../lib/utils';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -83,7 +83,15 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
     }
   }, [distanceKm]);
 
-  const availableFleet = fleet.filter(a => !a.assignedRouteId && a.status !== 'grounded' && a.status !== 'maintenance');
+  const availableFleet = useMemo(() => {
+    const usable = fleet.filter(a => a.status !== 'grounded' && a.status !== 'maintenance');
+    // Idle aircraft first, then multi-route eligible aircraft (< 95% utilization)
+    return [...usable].sort((a, b) => {
+      const aIdle = !a.assignedRouteId ? 0 : 1;
+      const bIdle = !b.assignedRouteId ? 0 : 1;
+      return aIdle - bIdle || a.utilizationRate - b.utilizationRate;
+    });
+  }, [fleet]);
   const selectedAircraftList = fleet.filter(a => selectedAircraftIds.includes(a.id));
   const firstSelectedPrefHour = selectedAircraftList[0]?.preferredDepartureHour ?? 7;
 
@@ -125,8 +133,38 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
     );
   }, [originAirport, destAirport, selectedAircraftList, fleet, frequency, prices, fuelPrice, economyIndex, airline, competitors, hubs, routes, gameDate, itinerary]);
 
-  const filteredOrigin = useMemo(() => searchAirports(searchOrigin, 80), [searchOrigin]);
-  const filteredDest = useMemo(() => searchAirports(searchDest, 80, originIata), [searchDest, originIata]);
+  const internationalUnlocked = isFeatureUnlocked('international_ops', playerLevel, isSandboxMode);
+  const intercontinentalUnlocked = isFeatureUnlocked('intercontinental_ops', playerLevel, isSandboxMode);
+
+  const filteredOrigin = useMemo(() => {
+    const allowedOrigin = (ap: (typeof AIRPORTS)[number]) => {
+      if (isSandboxMode || internationalUnlocked) return true;
+      if (hubIatas.includes(ap.iata)) return true;
+      return airline?.countryCode ? ap.countryCode === airline.countryCode : true;
+    };
+    const results = searchAirports(searchOrigin, 80, undefined, allowedOrigin);
+    // Prioritize owned hubs first
+    return [...results].sort((a, b) => {
+      const aHub = hubIatas.includes(a.iata) ? 0 : 1;
+      const bHub = hubIatas.includes(b.iata) ? 0 : 1;
+      return aHub - bHub;
+    });
+  }, [searchOrigin, isSandboxMode, internationalUnlocked, hubIatas, airline?.countryCode]);
+
+  const filteredDest = useMemo(() => {
+    const allowedDest = (ap: (typeof AIRPORTS)[number]) => {
+      if (!originAirport || isSandboxMode) return true;
+      if (!internationalUnlocked && ap.countryCode !== originAirport.countryCode) {
+        return false;
+      }
+      if (!intercontinentalUnlocked && ap.continent !== originAirport.continent) {
+        const dist = calculateDistance(originAirport.lat, originAirport.lng, ap.lat, ap.lng);
+        if (dist > 5500) return false;
+      }
+      return true;
+    };
+    return searchAirports(searchDest, 80, originIata, allowedDest);
+  }, [searchDest, originIata, originAirport, isSandboxMode, internationalUnlocked, intercontinentalUnlocked]);
 
   const isDuplicateRoute = routes.some(
     r => (r.originIata === originIata && r.destIata === destIata) ||
@@ -190,7 +228,18 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
       {/* Step 0: Origin */}
       {step === 0 && (
         <div className="space-y-3">
-          <p className="text-sm text-slate-400">Select departure airport ({AIRPORTS.length.toLocaleString()} world airports):</p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-sm text-slate-400">
+              {internationalUnlocked
+                ? `Select departure airport (${AIRPORTS.length.toLocaleString()} world airports):`
+                : `Select domestic departure airport (${airline?.country ?? 'Home Country'}):`}
+            </p>
+            {!internationalUnlocked && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center gap-1">
+                <Lock size={11} /> Domestik (Intl Lv.10)
+              </span>
+            )}
+          </div>
           <input
             type="text"
             placeholder="Search airports by name, city, or IATA..."
@@ -226,9 +275,20 @@ export default function OpenRouteModal({ isOpen, onClose, initialOriginIata }: O
       {step === 1 && (
         <div className="space-y-4">
           <div>
-            <p className="text-sm text-slate-400 mb-2">
-              Origin: <span className="text-blue-400 font-mono font-bold">{originIata}</span> — Select destination:
-            </p>
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+              <p className="text-sm text-slate-400">
+                Origin: <span className="text-blue-400 font-mono font-bold">{originIata}</span> — Select available destination:
+              </p>
+              {!isSandboxMode && (
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/30 text-sky-300">
+                  {!internationalUnlocked
+                    ? `Domestik (${originAirport?.country ?? ''}) · Intl buka Lv.10`
+                    : !intercontinentalUnlocked
+                      ? 'Domestik & Regional/Intl · Lintas Benua (>5.500 km) buka Lv.35'
+                      : 'Global (Semua Bandara Terbuka)'}
+                </span>
+              )}
+            </div>
             <input
               type="text"
               placeholder="Search destination airports..."

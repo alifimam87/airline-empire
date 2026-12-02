@@ -1,0 +1,11 @@
+.data/
+src/.data/
+**/.data/
+**/.auth-secret
+users.json
+saves/
+.env.local
+.env*.local
+node_modules/
+.next/
+.git/

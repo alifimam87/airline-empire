@@ -33,7 +33,7 @@ export function createEmptyXpProgress(): XpProgressTracker {
 export function getXpRequiredForNextLevel(level: number): number {
   const clamped = Math.max(MIN_PLAYER_LEVEL, Math.min(MAX_PLAYER_LEVEL, Math.floor(level)));
   if (clamped >= MAX_PLAYER_LEVEL) return 0;
-  return XP_TO_NEXT_LEVEL[clamped] ?? 13000;
+  return XP_TO_NEXT_LEVEL[clamped] ?? 45000;
 }
 
 export interface LevelProgressSnapshot {
