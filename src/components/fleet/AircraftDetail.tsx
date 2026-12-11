@@ -1,7 +1,7 @@
 'use client';
 // src/components/fleet/AircraftDetail.tsx
 import { useState, useMemo, useEffect } from 'react';
-import { X, Plane, Wrench, DollarSign, Map as MapIcon, Armchair, Trash2, Clock, Plus, RotateCcw } from 'lucide-react';
+import { X, Plane, Wrench, DollarSign, Map as MapIcon, Armchair, Trash2, Clock, Plus, RotateCcw, Wifi } from 'lucide-react';
 import type { Aircraft } from '../../types';
 import { useGameStore } from '../../store/gameStore';
 import { AIRCRAFT_MODELS_BY_ID } from '../../data/aircraft';
@@ -39,7 +39,11 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
     scheduleMaintenance,
     sellAircraft,
     returnLeasedAircraft,
+    upgradeAircraftWifiIfe,
+    renameAircraftNickname,
   } = useGameStore();
+  const cash = useGameStore((s) => s.cash);
+  const [nicknameDraft, setNicknameDraft] = useState(aircraft.nickname ?? '');
 
   const hubIatas = useMemo(() => hubs.map(h => h.iata), [hubs]);
   const defaultHub = airline?.hubIata || hubIatas[0] || '';
@@ -204,6 +208,47 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
                 {model.description}
               </p>
             )}
+
+            {/* Aircraft Nickname & Cabin Wi-Fi / IFE Retrofit */}
+            <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-3.5 space-y-3 text-xs">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={nicknameDraft}
+                  onChange={(e) => setNicknameDraft(e.target.value)}
+                  placeholder="Julukan pesawat (mis. Spirit of Nusantara)..."
+                  className="flex-1 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-3 py-1.5 text-slate-200"
+                />
+                <Button size="xs" variant="outline" onClick={() => renameAircraftNickname(aircraft.id, nicknameDraft)}>
+                  Simpan Nama
+                </Button>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e293b]">
+                <div>
+                  <p className="font-semibold text-slate-200 flex items-center gap-1.5">
+                    <Wifi size={12} className="text-sky-400" /> Upgrade Wi-Fi &amp; IFE Kabin (+4% Demand)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {aircraft.hasWifiAndIfe ? 'Terpasang permanen di pesawat ini.' : 'Tingkatkan daya tarik kabin untuk semua rute pesawat ini.'}
+                  </p>
+                </div>
+                {aircraft.hasWifiAndIfe ? (
+                  <span className="text-emerald-400 font-semibold shrink-0">✓ Terpasang</span>
+                ) : (() => {
+                  const wifiCost = Math.max(180_000, Math.round(aircraft.totalSeats * 1_800));
+                  return (
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={cash < wifiCost}
+                      onClick={() => upgradeAircraftWifiIfe(aircraft.id)}
+                    >
+                      Pasang ({formatCurrency(wifiCost, 'USD', true)})
+                    </Button>
+                  );
+                })()}
+              </div>
+            </div>
           </div>
         )}
 

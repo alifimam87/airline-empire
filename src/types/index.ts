@@ -123,6 +123,8 @@ export interface Aircraft {
   preferredDepartureHour?: number; // 0..23.75 (default 7 = 07:00)
   preferredReturnHour?: number | null; // Optional fixed return departure hour (null = quickest turnaround)
   customSchedule?: boolean; // True when aircraft has independent departure/return schedule override
+  nickname?: string;
+  hasWifiAndIfe?: boolean;
   rotation?: {
     waypoints: IATA[];
     routeIds: UUID[];
@@ -243,6 +245,7 @@ export interface Route {
   frequencyPerWeek: number;
   departureHour: number;
   returnDepartureHour?: number | null;
+  promoDaysRemaining?: number;
   flightOverrides?: Record<string, number>; // flightNumber (e.g. 'BT1011A', 'BT1012A') -> custom departHour
   prices: TicketPrices;
   cabinOverrides?: Record<string, CabinConfig[]>; // modelId -> route-specific seat layout
@@ -421,6 +424,8 @@ export interface Airline {
   safetyRating: number; // 1 - 5
   loyaltyScore: number; // 0 - 100
   marketingBudgetMonthly: number;
+  ffpTier?: 0 | 1 | 2 | 3;
+  vipLoungeHubs?: IATA[];
   staff: StaffBreakdown;
 }
 

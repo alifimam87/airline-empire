@@ -1,15 +1,16 @@
 'use client';
 // src/components/screens/RouteScreen.tsx
 import { useState, useMemo } from 'react';
-import { Map, Plus, ChevronRight, Globe, CalendarClock, ArrowRight, Compass } from 'lucide-react';
-import { Card, CardBody } from '../ui/Card';
+import { Map, Plus, ChevronRight, Globe, CalendarClock, ArrowRight, Compass, RefreshCw, Briefcase, Plane } from 'lucide-react';
+import { Card, CardBody, CardHeader, CardTitle } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
 import { RouteNetworkPreview } from '../dashboard/RouteNetworkPreview';
 import { useRoutes } from '../../hooks/useRoutes';
+import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
-import { cn, getCountryFlag, formatTicketPrice } from '../../lib/utils';
+import { cn, getCountryFlag, formatTicketPrice, formatCurrency } from '../../lib/utils';
 import { AIRPORTS_BY_IATA } from '../../data/airports';
 import OpenRouteModal from '../routes/OpenRouteModal';
 import RouteDetail from '../routes/RouteDetail';
@@ -20,6 +21,14 @@ export function RouteScreen() {
   const { t, language } = useTranslation();
   const isId = language === 'id';
   const { routes, stats } = useRoutes();
+  const fleet = useGameStore((s) => s.fleet);
+  const charterOffers = useGameStore((s) => s.charterOffers ?? []);
+  const activeCharters = useGameStore((s) => s.activeCharters ?? []);
+  const acceptCharterContract = useGameStore((s) => s.acceptCharterContract);
+  const refreshCharterOffers = useGameStore((s) => s.refreshCharterOffers);
+  const idleFleet = fleet.filter(
+    (ac) => ac.status === 'idle' && !ac.assignedRouteId && !(ac.assignedRouteIds?.length)
+  );
   const {
     selectedRouteId,
     selectRoute,
@@ -330,6 +339,95 @@ export function RouteScreen() {
             })}
           </div>
         )}
+
+        {/* Charter & Special Contracts Desk */}
+        <Card className="mt-4">
+          <CardHeader>
+            <CardTitle icon={<Briefcase className="w-4 h-4 text-[#FBBF24]" />}>
+              {isId ? 'Kontrak Charter & Penerbangan Khusus' : 'Charter & Special Contracts'}
+            </CardTitle>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono text-slate-400">
+                {idleFleet.length} {isId ? 'pesawat idle siap' : 'idle jets ready'}
+              </span>
+              <Button size="xs" variant="outline" onClick={refreshCharterOffers}>
+                <RefreshCw className="w-3 h-3" /> {isId ? 'Segarkan' : 'Refresh'}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardBody className="space-y-4">
+            {activeCharters.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                  {isId ? 'Charter Sedang Berjalan' : 'Active Charters'}
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {activeCharters.map((ch) => (
+                    <div key={ch.contract.id} className="rounded-xl bg-emerald-950/20 border border-emerald-500/30 p-3 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-100 truncate">{isId ? ch.contract.titleId : ch.contract.titleEn}</p>
+                        <p className="text-slate-400 mt-0.5">
+                          <span className="font-mono text-sky-400">{ch.aircraftReg}</span> · {ch.daysRemaining}/{ch.contract.durationDays} {isId ? 'hari lagi' : 'days left'}
+                        </p>
+                      </div>
+                      <span className="font-mono font-bold text-emerald-400 shrink-0">
+                        +{formatCurrency(ch.contract.payout, 'USD', true)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {charterOffers.length === 0 ? (
+              <p className="text-xs text-slate-400 text-center py-4">
+                {isId ? 'Klik "Segarkan" untuk mencari penawaran kontrak charter baru.' : 'Click "Refresh" to generate new charter offers.'}
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {charterOffers.map((offer) => {
+                  const compatibleIdle = idleFleet.find(
+                    (ac) => ac.range >= offer.distanceKm && ac.totalSeats >= offer.minSeats
+                  );
+                  return (
+                    <div key={offer.id} className="rounded-xl bg-[#0A1328] border border-[#1E2D4F] p-3.5 flex flex-col justify-between gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                            {offer.category}
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-400">
+                            {offer.durationDays}d · exp {offer.expiresInDays}d
+                          </span>
+                        </div>
+                        <p className="font-bold text-slate-100 leading-snug pt-1">
+                          {isId ? offer.titleId : offer.titleEn}
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {offer.distanceKm.toLocaleString()} km · Min {offer.minSeats} seats · +{offer.reputationBonus} Rep
+                        </p>
+                      </div>
+                      <div className="pt-2 border-t border-[#1E2D4F] flex items-center justify-between gap-2">
+                        <span className="font-mono font-extrabold text-emerald-400 text-sm">
+                          +{formatCurrency(offer.payout, 'USD', true)}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          disabled={!compatibleIdle}
+                          title={!compatibleIdle ? `Butuh pesawat idle range ≥ ${offer.distanceKm} km & ≥ ${offer.minSeats} kursi` : ''}
+                          onClick={() => compatibleIdle && acceptCharterContract(offer.id, compatibleIdle.id)}
+                        >
+                          <Plane className="w-3 h-3" /> {compatibleIdle ? compatibleIdle.registration : (isId ? 'Tak Ada Pesawat' : 'No Idle Jet')}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardBody>
+        </Card>
       </div>
 
       {selectedRoute && (

@@ -1,7 +1,7 @@
 'use client';
 // src/components/screens/CompanyScreen.tsx
 import { useState, useRef } from 'react';
-import { Briefcase, Award, TrendingUp, Star, Users, Sliders, Lock, Building, Camera, Trash2 } from 'lucide-react';
+import { Briefcase, Award, TrendingUp, Star, Users, Sliders, Lock, Building, Camera, Trash2, Crown, Sparkles } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardBody } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
@@ -27,11 +27,14 @@ export function CompanyScreen() {
     playerLevel,
     isSandboxMode,
     cash,
+    hubs,
     subsidiaries,
     updateAirlineProfile,
     updateServiceQuality,
     updateSalaryMultiplier,
     foundSubsidiary,
+    upgradeFfpTier,
+    buildVipLounge,
   } = useGameStore();
   const { companyValuation, totalRevenue } = useFinancials();
   const { stats: fleetStats } = useFleet();
@@ -322,6 +325,70 @@ export function CompanyScreen() {
           </CardBody>
         </Card>
       </div>
+
+      {/* Frequent Flyer Loyalty Program & Hub VIP Lounges */}
+      <Card>
+        <CardHeader>
+          <CardTitle icon={<Crown className="w-4 h-4 text-[#FBBF24]" />}>
+            {isId ? 'Program Loyalitas (Frequent Flyer) & VIP Lounge' : 'Frequent Flyer Program & VIP Lounges'}
+          </CardTitle>
+          <span className="text-xs font-mono text-sky-400">
+            Tier {(airline.ffpTier ?? 0)} / 3
+          </span>
+        </CardHeader>
+        <CardBody className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+          <div className="rounded-xl bg-[#0a0f1e] border border-[#1e293b] p-4 flex flex-col justify-between gap-3">
+            <div>
+              <p className="font-bold text-slate-100 text-sm flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#FBBF24]" />
+                {isId ? 'Status Frequent Flyer:' : 'Frequent Flyer Tier:'}{' '}
+                <span className="text-sky-400">
+                  {['Belum Aktif', 'Silver Miles (+3% Demand)', 'Gold Club (+6% Demand)', 'Platinum Sky (+9% Demand)'][airline.ffpTier ?? 0]}
+                </span>
+              </p>
+              <p className="text-slate-400 mt-1">
+                {isId
+                  ? 'Meningkatkan loyalitas penumpang berulang dan menaikkan demand di semua rute.'
+                  : 'Boosts repeat passenger loyalty and lifts demand across every active route.'}
+              </p>
+            </div>
+            {(airline.ffpTier ?? 0) < 3 ? (() => {
+              const cur = airline.ffpTier ?? 0;
+              const nextCost = cur === 0 ? 1_200_000 : cur === 1 ? 3_500_000 : 8_000_000;
+              return (
+                <Button size="xs" variant="primary" disabled={cash < nextCost} onClick={upgradeFfpTier}>
+                  {isId ? `Upgrade ke Tier ${cur + 1}` : `Upgrade to Tier ${cur + 1}`} ({formatCurrency(nextCost, 'USD', true)})
+                </Button>
+              );
+            })() : (
+              <span className="text-emerald-400 font-semibold">✓ {isId ? 'Tier Loyalitas Maksimal Aktif' : 'Max Loyalty Tier Active'}</span>
+            )}
+          </div>
+
+          <div className="rounded-xl bg-[#0a0f1e] border border-[#1e293b] p-4 space-y-2.5">
+            <p className="font-bold text-slate-100 text-sm">
+              {isId ? 'VIP Airport Lounge di Hub (+5% Demand Rute Hub)' : 'Hub VIP Airport Lounges (+5% Hub Route Demand)'}
+            </p>
+            <div className="space-y-2">
+              {hubs.map((h) => {
+                const hasLounge = airline.vipLoungeHubs?.includes(h.iata);
+                return (
+                  <div key={h.iata} className="flex items-center justify-between gap-2 py-1 border-b border-[#1e293b] last:border-0">
+                    <span className="font-mono font-bold text-slate-200">{h.iata} {h.isPrimary ? '(Primary)' : ''}</span>
+                    {hasLounge ? (
+                      <span className="text-emerald-400 font-semibold">✓ VIP Lounge Aktif</span>
+                    ) : (
+                      <Button size="xs" variant="outline" disabled={cash < 2_800_000} onClick={() => buildVipLounge(h.iata)}>
+                        {isId ? 'Bangun Lounge' : 'Build Lounge'} ($2.8M)
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </CardBody>
+      </Card>
 
       {/* Airline Subsidiaries (Level 45 Unlock) */}
       <Card>

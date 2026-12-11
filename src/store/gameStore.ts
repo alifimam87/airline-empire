@@ -23,6 +23,7 @@ import { createInitialCompetitors } from '../data/competitors';
 import { ACHIEVEMENT_DEFINITIONS, GAME_CONFIG } from '../data/gameConfig';
 import { XP_REWARDS } from '../data/levelConfig';
 import { simulationEngine } from '../engine/SimulationEngine';
+import { generateCharterContracts } from '../engine/CharterGenerator';
 import { aircraftManager } from '../engine/AircraftManager';
 import { routeSimulator } from '../engine/RouteSimulator';
 import { financialEngine } from '../engine/FinancialEngine';
@@ -106,6 +107,16 @@ export interface GameStore extends GameState {
   takeLoan: (amount: number, interestRate: number, termMonths: number) => void;
   repayLoan: (loanId: string, amount: number) => boolean;
   addTransaction: (tx: Omit<Transaction, 'id'>) => void;
+  purchaseFuelHedge: (days: 30 | 60 | 90, coveragePct: 0.5 | 0.8) => boolean;
+
+  // Charters, Loyalty, Cabin Retrofit & Route Promo
+  acceptCharterContract: (contractId: string, aircraftId: string) => boolean;
+  refreshCharterOffers: () => void;
+  upgradeFfpTier: () => boolean;
+  buildVipLounge: (hubIata: string) => boolean;
+  upgradeAircraftWifiIfe: (aircraftId: string) => boolean;
+  renameAircraftNickname: (aircraftId: string, nickname: string) => void;
+  launchRoutePromo: (routeId: string) => boolean;
 
   // Notifications
   addNotification: (n: Omit<GameNotification, 'id' | 'timestamp' | 'read'>) => void;
@@ -436,7 +447,8 @@ export const useGameStore = create<GameStore>()(
         const unitDeposit = ownership === 'leased'
           ? (isUsed ? Math.round(model.monthlyLease * 0.72) : model.monthlyLease)
           : unitPrice;
-        const totalUpfront = unitDeposit * qty;
+        const bulkDiscount = ownership === 'owned' ? (qty >= 5 ? 0.10 : qty >= 2 ? 0.05 : 0) : 0;
+        const totalUpfront = Math.round(unitDeposit * qty * (1 - bulkDiscount));
         if (cash < totalUpfront) return false;
 
         const cleanHour = Math.max(0, Math.min(23.75, Math.round(preferredDepartureHour * 4) / 4));
@@ -1482,6 +1494,186 @@ export const useGameStore = create<GameStore>()(
             category: 'finance',
           });
         });
+      },
+
+      purchaseFuelHedge(days, coveragePct) {
+        const snap = get();
+        if (snap.fuelHedge) return false;
+        const fee = Math.round((days === 30 ? 350_000 : days === 60 ? 620_000 : 880_000) * (coveragePct === 0.8 ? 1.35 : 1));
+        if (snap.cash < fee) return false;
+        const lockedPrice = Math.round(snap.fuelPrice * 1000) / 1000;
+
+        set((state) => {
+          state.cash -= fee;
+          state.fuelHedge = {
+            id: generateId(),
+            lockedPricePerLiter: lockedPrice,
+            coveragePct,
+            daysRemaining: days,
+            totalDays: days,
+            totalSaved: 0,
+          };
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -fee,
+            description: `Fuel Hedge Contract (${days}d · ${Math.round(coveragePct * 100)}% @ $${lockedPrice.toFixed(2)}/L)`,
+          });
+          state.notifications.unshift({
+            id: generateId(),
+            timestamp: state.gameDate,
+            type: 'success',
+            title: 'Fuel Hedging Aktif',
+            message: `Harga avtur dikunci di $${lockedPrice.toFixed(2)}/L untuk ${Math.round(coveragePct * 100)}% konsumsi selama ${days} hari.`,
+            read: false,
+            category: 'finance',
+          });
+        });
+        return true;
+      },
+
+      acceptCharterContract(contractId, aircraftId) {
+        const snap = get();
+        const contract = (snap.charterOffers ?? []).find(c => c.id === contractId);
+        const ac = snap.fleet.find(a => a.id === aircraftId);
+        if (!contract || !ac) return false;
+        if (ac.status !== 'idle' || ac.assignedRouteId || (ac.assignedRouteIds?.length ?? 0) > 0) return false;
+        if (ac.range < contract.distanceKm || ac.totalSeats < contract.minSeats) return false;
+
+        set((state) => {
+          state.charterOffers = (state.charterOffers ?? []).filter(c => c.id !== contractId);
+          if (!state.activeCharters) state.activeCharters = [];
+          state.activeCharters.push({
+            contract,
+            aircraftId: ac.id,
+            aircraftReg: ac.registration,
+            daysRemaining: contract.durationDays,
+          });
+          const targetAc = state.fleet.find(a => a.id === ac.id);
+          if (targetAc) {
+            targetAc.status = 'active';
+            targetAc.assignedRouteLabel = `CHARTER: ${contract.originIata}↔${contract.destIata}`;
+          }
+          state.notifications.unshift({
+            id: generateId(),
+            timestamp: state.gameDate,
+            type: 'info',
+            title: 'Kontrak Charter Dimulai',
+            message: `${ac.registration} bertugas menjalankan ${contract.titleId} selama ${contract.durationDays} hari.`,
+            read: false,
+            category: 'route',
+          });
+        });
+        return true;
+      },
+
+      refreshCharterOffers() {
+        set((state) => {
+          state.charterOffers = generateCharterContracts(state.hubs, state.playerLevel, state.isSandboxMode, 3);
+        });
+      },
+
+      upgradeFfpTier() {
+        const snap = get();
+        if (!snap.airline) return false;
+        const cur = snap.airline.ffpTier ?? 0;
+        if (cur >= 3) return false;
+        const cost = cur === 0 ? 1_200_000 : cur === 1 ? 3_500_000 : 8_000_000;
+        if (snap.cash < cost) return false;
+
+        set((state) => {
+          if (!state.airline) return;
+          const next = ((state.airline.ffpTier ?? 0) + 1) as 0 | 1 | 2 | 3;
+          state.cash -= cost;
+          state.airline.ffpTier = next;
+          state.airline.loyaltyScore = Math.min(100, state.airline.loyaltyScore + 8);
+          state.airline.reputation = Math.min(100, state.airline.reputation + 2);
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -cost,
+            description: `Frequent Flyer Program Upgrade (Tier ${next})`,
+          });
+        });
+        return true;
+      },
+
+      buildVipLounge(hubIata) {
+        const snap = get();
+        if (!snap.airline) return false;
+        if (snap.airline.vipLoungeHubs?.includes(hubIata)) return false;
+        const cost = 2_800_000;
+        if (snap.cash < cost) return false;
+
+        set((state) => {
+          if (!state.airline) return;
+          state.cash -= cost;
+          state.airline.vipLoungeHubs = [...(state.airline.vipLoungeHubs ?? []), hubIata];
+          state.airline.reputation = Math.min(100, state.airline.reputation + 3);
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -cost,
+            description: `Build VIP Passenger Lounge @ ${hubIata}`,
+          });
+        });
+        return true;
+      },
+
+      upgradeAircraftWifiIfe(aircraftId) {
+        const snap = get();
+        const ac = snap.fleet.find(a => a.id === aircraftId);
+        if (!ac || ac.hasWifiAndIfe) return false;
+        const cost = Math.max(180_000, Math.round(ac.totalSeats * 1_800));
+        if (snap.cash < cost) return false;
+
+        set((state) => {
+          const target = state.fleet.find(a => a.id === aircraftId);
+          if (!target) return;
+          state.cash -= cost;
+          target.hasWifiAndIfe = true;
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -cost,
+            description: `Cabin Wi-Fi & IFE Retrofit (${target.registration})`,
+          });
+        });
+        return true;
+      },
+
+      renameAircraftNickname(aircraftId, nickname) {
+        set((state) => {
+          const target = state.fleet.find(a => a.id === aircraftId);
+          if (target) target.nickname = nickname.trim().slice(0, 32) || undefined;
+        });
+      },
+
+      launchRoutePromo(routeId) {
+        const snap = get();
+        const route = snap.routes.find(r => r.id === routeId);
+        if (!route || (route.promoDaysRemaining ?? 0) > 0) return false;
+        const cost = route.type === 'international' ? 350_000 : 150_000;
+        if (snap.cash < cost) return false;
+
+        set((state) => {
+          const target = state.routes.find(r => r.id === routeId);
+          if (!target) return;
+          state.cash -= cost;
+          target.promoDaysRemaining = 14;
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -cost,
+            description: `14-Day Route Flash Promo (${target.originIata}↔${target.destIata})`,
+          });
+        });
+        return true;
       },
 
       repayLoan(loanId, amount) {

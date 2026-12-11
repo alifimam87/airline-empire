@@ -97,6 +97,37 @@ export interface RouteCoverageAlert {
   affectedRegistrations: string[];
 }
 
+export interface FuelHedgeContract {
+  id: string;
+  lockedPricePerLiter: number;
+  coveragePct: number; // e.g. 0.5 or 0.8
+  daysRemaining: number;
+  totalDays: number;
+  totalSaved: number;
+}
+
+export interface CharterContract {
+  id: string;
+  titleId: string;
+  titleEn: string;
+  category: 'pilgrimage' | 'corporate' | 'cargo' | 'sports' | 'tourism';
+  originIata: string;
+  destIata: string;
+  distanceKm: number;
+  minSeats: number;
+  durationDays: number;
+  payout: number;
+  reputationBonus: number;
+  expiresInDays: number;
+}
+
+export interface ActiveCharterContract {
+  contract: CharterContract;
+  aircraftId: string;
+  aircraftReg: string;
+  daysRemaining: number;
+}
+
 export interface AirlineSubsidiary {
   id: string;
   name: string;
@@ -160,6 +191,9 @@ export interface GameState {
   pendingScenarioPopup?: ActiveWorldScenario | null;
   daysSinceLastScenario?: number;
   routeCoverageAlerts?: RouteCoverageAlert[];
+  fuelHedge?: FuelHedgeContract | null;
+  charterOffers?: CharterContract[];
+  activeCharters?: ActiveCharterContract[];
   fuelPrice: number;         // USD per liter
   economyIndex: number;      // 0.7 - 1.3 (1.0 = normal)
   autoMaintenance: boolean;

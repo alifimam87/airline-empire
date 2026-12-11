@@ -1,7 +1,7 @@
 'use client';
 // src/components/screens/FinanceScreen.tsx
 import { useState } from 'react';
-import { TrendingUp, CreditCard, PieChart, BarChart3, Scale, DollarSign, Wallet, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { TrendingUp, CreditCard, PieChart, BarChart3, Scale, DollarSign, Wallet, ArrowUpRight, ArrowDownRight, Fuel, ShieldCheck } from 'lucide-react';
 import {
   BarChart, Bar, PieChart as RPieChart, Pie, Cell,
   Tooltip as RTooltip, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Legend,
@@ -53,21 +53,33 @@ export function FinanceScreen() {
     cash,
     acc,
   } = useFinancials();
-  const { takeLoan, repayLoan } = useGameStore();
+  const { takeLoan, repayLoan, purchaseFuelHedge } = useGameStore();
   const routes = useGameStore((s) => s.routes);
+  const fuelPrice = useGameStore((s) => s.fuelPrice);
+  const fuelHedge = useGameStore((s) => s.fuelHedge);
+  const monthlyReports = useGameStore((s) => s.monthlyReports);
   const setView = useUIStore((s) => s.setView);
   const selectRoute = useUIStore((s) => s.selectRoute);
 
   const operatingMarginPct = totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 1000) / 10 : 0;
+  const debtRatio = (cash + fleetBookValue) > 0 ? totalLoanDebt / Math.max(1, cash + fleetBookValue) : 1;
+  const profitableCount = monthlyReports.filter(m => m.netProfit > 0).length;
+  const creditRating =
+    debtRatio < 0.12 && cash > 25_000_000 && profitableCount >= 3 ? 'AAA'
+    : debtRatio < 0.25 && cash > 10_000_000 ? 'AA'
+    : debtRatio < 0.45 && cash > 2_000_000 ? 'A'
+    : debtRatio < 0.7 ? 'BBB' : 'BB';
+  const creditDiscount = creditRating === 'AAA' ? 0.015 : creditRating === 'AA' ? 0.01 : creditRating === 'A' ? 0.005 : 0;
+  const selectedTerm = LOAN_OPTIONS[loanTermIdx];
+  const effectiveLoanApr = Math.max(0.035, selectedTerm.interestRate - creditDiscount);
   const sortedRoutesByProfit = [...routes]
     .filter((r) => r.status === 'active')
     .sort((a, b) => b.monthlyProfit - a.monthlyProfit);
   const payoffLoan = loans.find((l) => l.id === confirmPayoffLoanId) ?? null;
 
-  const selectedTerm = LOAN_OPTIONS[loanTermIdx];
   const monthlyPayment =
-    (loanAmount * (selectedTerm.interestRate / 12)) /
-    (1 - Math.pow(1 + selectedTerm.interestRate / 12, -selectedTerm.months));
+    (loanAmount * (effectiveLoanApr / 12)) /
+    (1 - Math.pow(1 + effectiveLoanApr / 12, -selectedTerm.months));
 
   const paxRev = currentMonthReport?.passengerRevenue ?? acc.passengerRevenue;
   const cargoRev = currentMonthReport?.cargoRevenue ?? acc.cargoRevenue;
@@ -89,6 +101,9 @@ export function FinanceScreen() {
               <span className={cn('font-mono font-bold', operatingMarginPct >= 0 ? 'text-emerald-400' : 'text-red-400')}>
                 {operatingMarginPct >= 0 ? '+' : ''}{operatingMarginPct}%
               </span>
+              {' · '}
+              <span>Credit: </span>
+              <span className="font-mono font-extrabold text-[#FBBF24]">{creditRating}</span>
             </p>
           </div>
         </div>
@@ -378,9 +393,76 @@ export function FinanceScreen() {
         </div>
       )}
 
-      {/* Expenses Breakdown */}
+      {/* Expenses Breakdown + Fuel Hedging Desk */}
       {activeTab === 'expenses' && (
-        <Card>
+        <div className="space-y-5">
+          <Card>
+            <CardHeader>
+              <CardTitle icon={<Fuel className="w-4 h-4 text-[#FBBF24]" />}>
+                {isId ? 'Fuel Hedging (Kontrak Kunci Harga Avtur)' : 'Fuel Hedging Desk'}
+              </CardTitle>
+              <span className="text-xs font-mono text-slate-400">
+                {isId ? 'Harga Spot:' : 'Spot:'} <b className="text-slate-200">${fuelPrice.toFixed(2)}/L</b>
+              </span>
+            </CardHeader>
+            <CardBody>
+              {fuelHedge ? (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-emerald-950/25 border border-emerald-500/35 p-4 text-xs">
+                  <div className="flex items-center gap-3">
+                    <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0" />
+                    <div>
+                      <p className="font-bold text-slate-100 text-sm">
+                        {isId ? 'Kontrak Hedge Aktif' : 'Active Fuel Hedge'}: ${fuelHedge.lockedPricePerLiter.toFixed(2)}/L ({Math.round(fuelHedge.coveragePct * 100)}% {isId ? 'konsumsi' : 'coverage'})
+                      </p>
+                      <p className="text-slate-400 mt-0.5">
+                        {fuelHedge.daysRemaining} / {fuelHedge.totalDays} {isId ? 'hari tersisa' : 'days remaining'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] text-slate-400">{isId ? 'Total Penghematan' : 'Total Saved'}</p>
+                    <p className="font-mono text-base font-extrabold text-emerald-400">
+                      +${formatCurrency(fuelHedge.totalSaved, 'USD', true)}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-400">
+                    {isId
+                      ? 'Lindungi maskapai dari lonjakan harga avtur (perang / krisis energi) dengan mengunci harga saat ini.'
+                      : 'Protect your airline against sudden jet fuel spikes by locking in today’s spot price.'}
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {[
+                      { days: 30 as const, cov: 0.5 as const, fee: 350_000, label: isId ? '30 Hari · 50% Proteksi' : '30 Days · 50% Cover' },
+                      { days: 60 as const, cov: 0.5 as const, fee: 620_000, label: isId ? '60 Hari · 50% Proteksi' : '60 Days · 50% Cover' },
+                      { days: 90 as const, cov: 0.8 as const, fee: Math.round(880_000 * 1.35), label: isId ? '90 Hari · 80% Proteksi' : '90 Days · 80% Cover' },
+                    ].map((opt) => (
+                      <div key={opt.days} className="rounded-xl bg-[#0A1328] border border-[#1E2D4F] p-3.5 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-bold text-slate-100">{opt.label}</p>
+                          <p className="text-[11px] text-slate-400 font-mono mt-0.5">
+                            Lock @ ${fuelPrice.toFixed(2)}/L · Fee {formatCurrency(opt.fee, 'USD', true)}
+                          </p>
+                        </div>
+                        <Button
+                          size="xs"
+                          variant="primary"
+                          disabled={cash < opt.fee}
+                          onClick={() => purchaseFuelHedge(opt.days, opt.cov)}
+                        >
+                          {isId ? 'Kunci' : 'Hedge'}
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+
+          <Card>
           <CardHeader><CardTitle>Expense Breakdown</CardTitle><span className="text-xs text-slate-500">Current Period</span></CardHeader>
           <CardBody>
             {expenseBreakdown.length === 0 ? (
@@ -421,6 +503,7 @@ export function FinanceScreen() {
             )}
           </CardBody>
         </Card>
+        </div>
       )}
 
       {/* Balance Sheet */}
@@ -467,8 +550,8 @@ export function FinanceScreen() {
         footer={
           <>
             <Button variant="outline" onClick={() => setShowLoanModal(false)}>Cancel</Button>
-            <Button onClick={() => { takeLoan(loanAmount, selectedTerm.interestRate, selectedTerm.months); setShowLoanModal(false); }}>
-              Confirm Loan
+            <Button onClick={() => { takeLoan(loanAmount, effectiveLoanApr, selectedTerm.months); setShowLoanModal(false); }}>
+              Confirm Loan ({(effectiveLoanApr * 100).toFixed(1)}% APR · {creditRating})
             </Button>
           </>
         }

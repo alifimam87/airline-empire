@@ -42,7 +42,8 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
   const buyCost = isUsed ? selected.usedPrice : selected.price;
   const leaseCost = isUsed ? Math.round(selected.monthlyLease * 0.72) : selected.monthlyLease;
   const unitUpfront = ownership === 'owned' ? buyCost : leaseCost;
-  const totalUpfront = unitUpfront * quantity;
+  const bulkDiscountPct = ownership === 'owned' ? (quantity >= 5 ? 0.10 : quantity >= 2 ? 0.05 : 0) : 0;
+  const totalUpfront = Math.round(unitUpfront * quantity * (1 - bulkDiscountPct));
   const maxAffordable = unitUpfront > 0 ? Math.floor(cash / unitUpfront) : 0;
   const canAfford = cash >= totalUpfront && quantity >= 1;
   const cashAfter = cash - totalUpfront;
@@ -79,7 +80,7 @@ export default function PurchaseAircraftModal({ onClose }: PurchaseAircraftModal
               <>
                 <Check size={14} />
                 {ownership === 'owned'
-                  ? `Purchase ${quantity}× (${formatCurrency(totalUpfront, 'USD', true)})`
+                  ? `Purchase ${quantity}× (${formatCurrency(totalUpfront, 'USD', true)}${bulkDiscountPct > 0 ? ` · -${Math.round(bulkDiscountPct * 100)}% Bulk` : ''})`
                   : `Lease ${quantity}× (${formatCurrency(totalUpfront, 'USD', true)}/mo)`}
               </>
             )}

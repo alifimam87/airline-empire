@@ -17,6 +17,7 @@ import { aircraftManager } from './AircraftManager';
 import { financialEngine } from './FinancialEngine';
 import { competitorAI } from './CompetitorAI';
 import { grantUniqueObjectiveXp, grantXpToState } from './LevelSystem';
+import { generateCharterContracts } from './CharterGenerator';
 
 const STAGE_ORDER: GameStage[] = ['startup', 'regional', 'national', 'international', 'global'];
 
@@ -156,6 +157,18 @@ export class SimulationEngine {
 
     const codeshareBoost = 1 + Math.min(0.20, (state.codesharePartners?.length ?? 0) * 0.08);
     const allianceBoost = state.allianceName ? 1.05 : 1.0;
+    const ffpBoost = 1 + (state.airline?.ffpTier ?? 0) * 0.03;
+
+    // Effective fuel price after active Fuel Hedge Contract
+    const activeHedge = state.fuelHedge;
+    const effectiveSpotFuelPrice = state.fuelPrice * scenarioFuelMult;
+    const effectiveHedgedFuelPrice =
+      activeHedge && effectiveSpotFuelPrice > activeHedge.lockedPricePerLiter
+        ? effectiveSpotFuelPrice * (1 - activeHedge.coveragePct) +
+          activeHedge.lockedPricePerLiter * activeHedge.coveragePct
+        : effectiveSpotFuelPrice;
+    const hedgeDiscountRatio =
+      effectiveSpotFuelPrice > 0 ? effectiveHedgedFuelPrice / effectiveSpotFuelPrice : 1;
 
     for (const route of state.routes) {
       if (route.status !== 'active') continue;
@@ -171,10 +184,26 @@ export class SimulationEngine {
       const origin = AIRPORTS_BY_IATA[route.originIata];
       const dest = AIRPORTS_BY_IATA[route.destIata];
 
+      const promoBoost = (route.promoDaysRemaining ?? 0) > 0 ? 1.22 : 1.0;
+      const wifiBoost = assignedAircraft.some(a => a.hasWifiAndIfe) ? 1.04 : 1.0;
+      const vipLoungeBoost =
+        state.airline?.vipLoungeHubs?.includes(route.originIata) ||
+        state.airline?.vipLoungeHubs?.includes(route.destIata)
+          ? 1.05
+          : 1.0;
+
+      if ((route.promoDaysRemaining ?? 0) > 0) {
+        route.promoDaysRemaining = Math.max(0, (route.promoDaysRemaining ?? 0) - 1);
+      }
+
       const effectiveDemandMultiplier =
         diff.demandMultiplier *
         scenarioDemandMult *
         codeshareBoost *
+        ffpBoost *
+        promoBoost *
+        wifiBoost *
+        vipLoungeBoost *
         (route.type === 'international' ? allianceBoost : 1);
 
       const res = routeSimulator.simulateRouteDay(
@@ -190,8 +219,13 @@ export class SimulationEngine {
         state.economyIndex,
         nextDate,
         effectiveDemandMultiplier,
-        diff.fuelCostMultiplier * scenarioFuelMult
+        diff.fuelCostMultiplier * scenarioFuelMult * hedgeDiscountRatio
       );
+
+      if (activeHedge && hedgeDiscountRatio < 1 && res.flightsFlown > 0) {
+        const unhedgedFuel = Math.round(res.fuelCost / hedgeDiscountRatio);
+        activeHedge.totalSaved += Math.max(0, unhedgedFuel - res.fuelCost);
+      }
 
       // Apply scenario non-fuel cost multiplier (e.g. USD surge / airport fee hike)
       const adjustedOpsCost = Math.round(res.opsCost * scenarioCostMult);
@@ -419,6 +453,62 @@ export class SimulationEngine {
       }
     }
     state.routeCoverageAlerts = coverageAlerts;
+
+    // 6c. Fuel Hedge countdown & Active Charter Contract completion
+    if (state.fuelHedge) {
+      state.fuelHedge.daysRemaining -= 1;
+      if (state.fuelHedge.daysRemaining <= 0) {
+        this.pushNotification(state, {
+          type: 'info',
+          title: 'Kontrak Fuel Hedging Berakhir',
+          message: `Kontrak kunci harga avtur selesai dengan total penghematan ${state.fuelHedge.totalSaved > 0 ? `$${state.fuelHedge.totalSaved.toLocaleString()}` : '$0'}.`,
+          category: 'finance',
+        });
+        state.fuelHedge = null;
+      }
+    }
+
+    if (state.activeCharters && state.activeCharters.length > 0) {
+      const stillRunning: typeof state.activeCharters = [];
+      for (const ch of state.activeCharters) {
+        ch.daysRemaining -= 1;
+        if (ch.daysRemaining <= 0) {
+          state.cash += ch.contract.payout;
+          if (state.airline) {
+            state.airline.reputation = Math.min(100, state.airline.reputation + ch.contract.reputationBonus);
+          }
+          const ac = fleetMap.get(ch.aircraftId);
+          if (ac && ac.status === 'active' && !ac.assignedRouteId && !(ac.assignedRouteIds?.length)) {
+            ac.status = 'idle';
+          }
+          grantXpToState(state, 45, `Charter ${ch.contract.originIata}↔${ch.contract.destIata}`);
+          this.pushNotification(state, {
+            type: 'success',
+            title: 'Kontrak Charter Selesai!',
+            message: `${ch.aircraftReg} menyelesaikan ${ch.contract.titleId}. Payout +$${(ch.contract.payout / 1_000_000).toFixed(2)}M & +${ch.contract.reputationBonus} Rep.`,
+            category: 'route',
+          });
+        } else {
+          stillRunning.push(ch);
+        }
+      }
+      state.activeCharters = stillRunning;
+    }
+
+    // Refresh Charter Offers (keep 3 fresh offers)
+    if (!state.charterOffers) state.charterOffers = [];
+    state.charterOffers = state.charterOffers
+      .map(o => ({ ...o, expiresInDays: o.expiresInDays - 1 }))
+      .filter(o => o.expiresInDays > 0);
+    if (state.charterOffers.length < 3) {
+      const fresh = generateCharterContracts(
+        state.hubs,
+        state.playerLevel,
+        state.isSandboxMode,
+        3 - state.charterOffers.length
+      );
+      state.charterOffers.push(...fresh);
+    }
 
     // 7. Check stage, achievements & objectives
     this.evaluateStageAndAchievements(state, nextDate);

@@ -1,7 +1,7 @@
 'use client';
 // src/components/routes/RouteDetail.tsx
 import { useState, useEffect } from 'react';
-import { X, Plane, DollarSign, BarChart3, Calendar, Pause, Play, Trash2, Plus, Unlink, Clock, ArrowRight, Armchair } from 'lucide-react';
+import { X, Plane, DollarSign, BarChart3, Calendar, Pause, Play, Trash2, Plus, Unlink, Clock, ArrowRight, Armchair, Megaphone } from 'lucide-react';
 import type { Route } from '../../types';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
@@ -30,6 +30,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
   const [selectedCabinModelId, setSelectedCabinModelId] = useState<string>('');
   const [confirmCloseRoute, setConfirmCloseRoute] = useState(false);
   const {
+    cash,
     fleet,
     routes,
     competitors,
@@ -48,6 +49,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
     suspendRoute,
     resumeRoute,
     closeRoute,
+    launchRoutePromo,
   } = useGameStore();
   const ticketCurrency = useUIStore(s => s.ticketCurrency);
   const language = useUIStore(s => s.language);
@@ -171,6 +173,31 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
                 <p className="text-slate-500">Economy Fare</p>
                 <p className="text-slate-100 font-mono font-bold text-base mt-0.5">{formatTicketPrice(route.prices.economy, ticketCurrency)}</p>
               </div>
+            </div>
+
+            {/* Route Flash Sale / Marketing Promo */}
+            <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-3.5 flex items-center justify-between gap-3 text-xs">
+              <div>
+                <p className="font-semibold text-slate-200 flex items-center gap-1.5">
+                  <Megaphone className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  {isId ? 'Kampanye Promo Rute (+22% Demand)' : 'Route Marketing Promo (+22% Demand)'}
+                </p>
+                <p className="text-slate-400 mt-0.5">
+                  {(route.promoDaysRemaining ?? 0) > 0
+                    ? `${isId ? 'Promo aktif' : 'Promo active'}: ${route.promoDaysRemaining} ${isId ? 'hari lagi' : 'days left'}`
+                    : (isId ? 'Dorong okupansi rute selama 14 hari.' : 'Boost route passenger demand for 14 days.')}
+                </p>
+              </div>
+              <Button
+                size="xs"
+                variant={(route.promoDaysRemaining ?? 0) > 0 ? 'outline' : 'primary'}
+                disabled={(route.promoDaysRemaining ?? 0) > 0 || cash < (route.type === 'international' ? 350_000 : 150_000)}
+                onClick={() => launchRoutePromo(route.id)}
+              >
+                {(route.promoDaysRemaining ?? 0) > 0
+                  ? `${route.promoDaysRemaining}d`
+                  : `Promo (${formatCurrency(route.type === 'international' ? 350_000 : 150_000, 'USD', true)})`}
+              </Button>
             </div>
 
             <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-4 text-xs space-y-2.5">
