@@ -403,6 +403,10 @@ export function MapScreen() {
               </div>
               <p className="text-xs font-semibold mt-0.5">
                 {selectedFlight.registration} · {selectedFlight.modelName}
+                {(() => {
+                  const ac = fleet.find(a => a.registration === selectedFlight.registration);
+                  return ac?.nickname ? <span className="text-sky-400 font-normal"> · &ldquo;{ac.nickname}&rdquo;</span> : null;
+                })()}
               </p>
             </div>
             <button

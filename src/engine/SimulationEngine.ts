@@ -196,6 +196,23 @@ export class SimulationEngine {
         route.promoDaysRemaining = Math.max(0, (route.promoDaysRemaining ?? 0) - 1);
       }
 
+      // Dynamic Auto-Pricing Engine
+      if (route.pricingStrategy && route.pricingStrategy !== 'manual') {
+        const marketBase = Math.max(30, route.referencePrice || 100);
+        const targetFactor =
+          route.pricingStrategy === 'undercut'
+            ? 0.88
+            : route.pricingStrategy === 'premium_yield'
+              ? 1.16
+              : 1.0;
+        const targetEcon = Math.max(25, Math.round(marketBase * targetFactor));
+        route.prices = {
+          economy: targetEcon,
+          business: Math.round(targetEcon * 2.6),
+          first: Math.round(targetEcon * 5.2),
+        };
+      }
+
       const effectiveDemandMultiplier =
         diff.demandMultiplier *
         scenarioDemandMult *
@@ -234,6 +251,14 @@ export class SimulationEngine {
         res.opsCost = adjustedOpsCost;
         res.totalExpenses += opsDelta;
         res.profit -= opsDelta;
+      }
+
+      // Alliance international hub slot fee discount (-15%)
+      if (state.allianceName && route.type === 'international' && res.flightsFlown > 0 && res.airportFees > 0) {
+        const slotDiscount = Math.round(res.airportFees * 0.15);
+        res.airportFees = Math.max(0, res.airportFees - slotDiscount);
+        res.totalExpenses = Math.max(0, res.totalExpenses - slotDiscount);
+        res.profit += slotDiscount;
       }
 
       // Update live route metrics
@@ -376,15 +401,21 @@ export class SimulationEngine {
     // 3. Daily fuel price drift
     state.fuelPrice = financialEngine.applyFuelPriceFluctuation(state.fuelPrice);
 
-    // 4. Update airline reputation dynamically based on service quality, fleet condition & punctuality
+    // 4. Update airline reputation dynamically based on service quality, crew readiness, fleet condition & punctuality
     if (state.airline && dailyFlights > 0) {
+      const activeFleetCount = state.fleet.filter(a => a.status === 'active').length;
+      const requiredPilots = activeFleetCount * 4;
+      const requiredCabinCrew = activeFleetCount * 8;
+      const crewShortagePenalty =
+        (state.airline.staff.pilots < requiredPilots || state.airline.staff.cabinCrew < requiredCabinCrew) ? 8 : 0;
+      const crewTrainingBonus = (state.airline.staff.crewTrainingLevel ?? 0) * 2.5;
       const otp = 1 - dailyDelayed / dailyFlights;
       const avgCondition = state.fleet.length > 0
         ? state.fleet.reduce((s, a) => s + a.condition, 0) / state.fleet.length
         : 1.0;
-      const serviceTarget = 55 + state.airline.staff.serviceQualityLevel * 8;
+      const serviceTarget = Math.min(99, 55 + state.airline.staff.serviceQualityLevel * 8 + crewTrainingBonus * 0.5);
       const safetyTarget = Math.min(99, 65 + avgCondition * 34);
-      const punctualityTarget = Math.min(98, otp * 100);
+      const punctualityTarget = Math.max(40, Math.min(99, otp * 100 + crewTrainingBonus - crewShortagePenalty));
       const avgPriceRatio = state.routes.length > 0
         ? state.routes.reduce((s, r) => s + r.referencePrice / Math.max(20, r.prices.economy), 0) / state.routes.length
         : 1.0;

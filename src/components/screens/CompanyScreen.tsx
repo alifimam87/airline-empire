@@ -35,6 +35,9 @@ export function CompanyScreen() {
     foundSubsidiary,
     upgradeFfpTier,
     buildVipLounge,
+    hireCrew,
+    upgradeCrewTraining,
+    updateAirlineLivery,
   } = useGameStore();
   const { companyValuation, totalRevenue } = useFinancials();
   const { stats: fleetStats } = useFleet();
@@ -272,8 +275,47 @@ export function CompanyScreen() {
               />
             </div>
 
-            <div className="pt-2 border-t border-[#1e293b] space-y-2">
-              <p className="text-xs font-medium text-slate-300 flex items-center gap-1.5"><Sliders size={12} /> Brand & Marketing</p>
+            <div className="pt-2 border-t border-[#1e293b] space-y-2.5">
+              {(() => {
+                const reqPilots = fleetStats.active * 4;
+                const reqCabin = fleetStats.active * 8;
+                const trainingTier = airline.staff.crewTrainingLevel ?? 0;
+                const trainCost = trainingTier === 0 ? 450_000 : trainingTier === 1 ? 1_200_000 : 2_800_000;
+                const isShortage = airline.staff.pilots < reqPilots || airline.staff.cabinCrew < reqCabin;
+                return (
+                  <>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-300">
+                        {isId ? 'Rekrutmen & Pelatihan Kru' : 'Crew Recruitment & Training'}
+                      </span>
+                      <span className={cn('text-[11px] font-mono', isShortage ? 'text-amber-400 font-bold' : 'text-emerald-400')}>
+                        {isShortage
+                          ? (isId ? `Butuh ${reqPilots}P / ${reqCabin}CC` : `Need ${reqPilots}P / ${reqCabin}CC`)
+                          : (isId ? 'Kru Cukup' : 'Crew Ready')}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="xs" variant="outline" disabled={cash < 56_000} onClick={() => hireCrew('pilots', 2)}>
+                        +2 Pilots ($56K)
+                      </Button>
+                      <Button size="xs" variant="outline" disabled={cash < 38_000} onClick={() => hireCrew('cabinCrew', 4)}>
+                        +4 Cabin Crew ($38K)
+                      </Button>
+                      {trainingTier < 3 ? (
+                        <Button size="xs" variant="primary" disabled={cash < trainCost} onClick={upgradeCrewTraining}>
+                          {isId ? `Training T${trainingTier + 1}` : `Training T${trainingTier + 1}`} ({formatCurrency(trainCost, 'USD', true)})
+                        </Button>
+                      ) : (
+                        <span className="text-[11px] text-emerald-400 font-semibold self-center">✓ Training Max (T3)</span>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+
+            <div className="pt-2 border-t border-[#1e293b] space-y-2.5">
+              <p className="text-xs font-medium text-slate-300 flex items-center gap-1.5"><Sliders size={12} /> Brand, Livery &amp; Marketing</p>
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -292,6 +334,42 @@ export function CompanyScreen() {
                 <Button size="xs" onClick={() => updateAirlineProfile({ slogan: sloganDraft, marketingBudgetMonthly: marketingDraft })}>
                   Save
                 </Button>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                  <span>Livery:</span>
+                  <input
+                    type="color"
+                    value={airline.logoColor}
+                    onChange={e => updateAirlineLivery(e.target.value, airline.liveryAccentColor ?? '#38bdf8', airline.liveryPattern ?? 'modern')}
+                    className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
+                    title="Primary Livery Color"
+                  />
+                  <input
+                    type="color"
+                    value={airline.liveryAccentColor ?? '#38bdf8'}
+                    onChange={e => updateAirlineLivery(airline.logoColor, e.target.value, airline.liveryPattern ?? 'modern')}
+                    className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
+                    title="Accent Livery Color"
+                  />
+                </div>
+                <div className="flex gap-1">
+                  {(['classic', 'modern', 'retro', 'gradient'] as const).map(pat => (
+                    <button
+                      key={pat}
+                      type="button"
+                      onClick={() => updateAirlineLivery(airline.logoColor, airline.liveryAccentColor ?? '#38bdf8', pat)}
+                      className={cn(
+                        'px-2 py-0.5 rounded text-[10px] font-semibold capitalize border',
+                        (airline.liveryPattern ?? 'modern') === pat
+                          ? 'bg-blue-600 border-blue-500 text-white'
+                          : 'bg-[#0a0f1e] border-[#1e293b] text-slate-400'
+                      )}
+                    >
+                      {pat}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </CardBody>

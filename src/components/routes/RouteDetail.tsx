@@ -50,6 +50,7 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
     resumeRoute,
     closeRoute,
     launchRoutePromo,
+    setRoutePricingStrategy,
   } = useGameStore();
   const ticketCurrency = useUIStore(s => s.ticketCurrency);
   const language = useUIStore(s => s.language);
@@ -198,6 +199,40 @@ export default function RouteDetail({ route, onClose }: RouteDetailProps) {
                   ? `${route.promoDaysRemaining}d`
                   : `Promo (${formatCurrency(route.type === 'international' ? 350_000 : 150_000, 'USD', true)})`}
               </Button>
+            </div>
+
+            {/* Dynamic Auto-Pricing Strategy */}
+            <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <p className="font-semibold text-slate-200">
+                  {isId ? 'Strategi Harga Otomatis' : 'Dynamic Auto-Pricing'}
+                </p>
+                <span className="text-[11px] font-mono text-sky-400">
+                  {route.pricingStrategy ?? 'manual'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {([
+                  { id: 'manual', label: 'Manual' },
+                  { id: 'undercut', label: isId ? 'Banting (-12%)' : 'Undercut (-12%)' },
+                  { id: 'match_market', label: isId ? 'Ikuti Pasar' : 'Match Market' },
+                  { id: 'premium_yield', label: isId ? 'Premium (+16%)' : 'Premium (+16%)' },
+                ] as const).map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRoutePricingStrategy(route.id, opt.id)}
+                    className={cn(
+                      'py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-all',
+                      (route.pricingStrategy ?? 'manual') === opt.id
+                        ? 'bg-blue-600 border-blue-500 text-white'
+                        : 'bg-[#0a0f1e] border-[#1e293b] text-slate-400 hover:border-slate-600'
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="bg-[#111827] border border-[#1e293b] rounded-xl p-4 text-xs space-y-2.5">

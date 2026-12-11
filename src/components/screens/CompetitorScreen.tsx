@@ -32,6 +32,7 @@ export function CompetitorScreen() {
   } = useGameStore();
   const { totalRevenue: playerRevenue } = useFinancials();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [customAlliance, setCustomAlliance] = useState('');
   const codeshareUnlocked = isFeatureUnlocked('codeshare', playerLevel, isSandboxMode);
   const allianceUnlocked = isFeatureUnlocked('alliance', playerLevel, isSandboxMode);
   const isId = language === 'id';
@@ -158,19 +159,41 @@ export function CompetitorScreen() {
               ) : allianceName ? (
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-xs text-emerald-300 font-semibold">
-                    {allianceName} (+5% international demand)
+                    {allianceName} (+5% intl demand · -15% intl slot fees)
                   </span>
                   <Button size="xs" variant="outline" onClick={leaveAlliance}>
                     {isId ? 'Keluar Aliansi' : 'Leave Alliance'}
                   </Button>
                 </div>
               ) : (
-                <div className="flex flex-wrap gap-2">
-                  {ALLIANCE_OPTIONS.map(al => (
-                    <Button key={al} size="xs" variant="outline" onClick={() => joinAlliance(al)}>
-                      {al}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap gap-2">
+                    {ALLIANCE_OPTIONS.map(al => (
+                      <Button key={al} size="xs" variant="outline" onClick={() => joinAlliance(al)}>
+                        {al}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={customAlliance}
+                      onChange={(e) => setCustomAlliance(e.target.value)}
+                      placeholder={isId ? 'Atau buat aliansi baru...' : 'Or found custom alliance...'}
+                      className="flex-1 bg-[#0a0f1e] border border-[#1e293b] rounded-lg px-2.5 py-1 text-xs text-slate-200"
+                    />
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      disabled={!customAlliance.trim()}
+                      onClick={() => {
+                        joinAlliance(customAlliance.trim());
+                        setCustomAlliance('');
+                      }}
+                    >
+                      {isId ? 'Bentuk' : 'Found'}
                     </Button>
-                  ))}
+                  </div>
                 </div>
               )}
             </CardBody>

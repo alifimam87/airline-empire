@@ -190,6 +190,7 @@ export interface PlayerHub {
 
 export type RouteStatus = 'active' | 'suspended' | 'planning';
 export type RouteType = 'domestic' | 'international' | 'cargo';
+export type RoutePricingStrategy = 'manual' | 'undercut' | 'match_market' | 'premium_yield';
 
 export interface TicketPrices {
   economy: number;
@@ -246,6 +247,7 @@ export interface Route {
   departureHour: number;
   returnDepartureHour?: number | null;
   promoDaysRemaining?: number;
+  pricingStrategy?: RoutePricingStrategy;
   flightOverrides?: Record<string, number>; // flightNumber (e.g. 'BT1011A', 'BT1012A') -> custom departHour
   prices: TicketPrices;
   cabinOverrides?: Record<string, CabinConfig[]>; // modelId -> route-specific seat layout
@@ -378,6 +380,7 @@ export interface StaffBreakdown {
   groundStaff: number;
   admin: number;
   serviceQualityLevel: 1 | 2 | 3 | 4 | 5; // impacts satisfaction & salary multiplier
+  crewTrainingLevel?: 0 | 1 | 2 | 3;     // pilot & cabin training tier (boosts OTP & reputation)
   salaryMultiplier: number;              // 0.85 - 1.30
   morale: number;                        // 0 - 100
   monthlyPayroll: number;
@@ -414,6 +417,8 @@ export interface Airline {
   iataCode: string;
   slogan: string;
   logoColor: string;
+  liveryAccentColor?: string;
+  liveryPattern?: 'classic' | 'modern' | 'retro' | 'gradient';
   logoUrl?: string;
   hubIata: IATA;
   country: string;

@@ -13,6 +13,7 @@ import type {
   Loan,
   PlayerHub,
   Route,
+  RoutePricingStrategy,
   RouteSettings,
   TicketPrices,
   Transaction,
@@ -117,6 +118,11 @@ export interface GameStore extends GameState {
   upgradeAircraftWifiIfe: (aircraftId: string) => boolean;
   renameAircraftNickname: (aircraftId: string, nickname: string) => void;
   launchRoutePromo: (routeId: string) => boolean;
+  setRoutePricingStrategy: (routeId: string, strategy: RoutePricingStrategy) => void;
+  hireCrew: (role: 'pilots' | 'cabinCrew', count: number) => boolean;
+  upgradeCrewTraining: () => boolean;
+  reconfigureAircraftCabin: (aircraftId: string, economy: number, business: number, first: number) => boolean;
+  updateAirlineLivery: (primaryColor: string, accentColor: string, pattern: 'classic' | 'modern' | 'retro' | 'gradient') => void;
 
   // Notifications
   addNotification: (n: Omit<GameNotification, 'id' | 'timestamp' | 'read'>) => void;
@@ -1674,6 +1680,102 @@ export const useGameStore = create<GameStore>()(
           });
         });
         return true;
+      },
+
+      setRoutePricingStrategy(routeId, strategy) {
+        set((state) => {
+          const target = state.routes.find(r => r.id === routeId);
+          if (target) target.pricingStrategy = strategy;
+        });
+      },
+
+      hireCrew(role, count) {
+        const snap = get();
+        if (!snap.airline || count <= 0) return false;
+        const hiringCost = role === 'pilots' ? count * 28_000 : count * 9_500;
+        if (snap.cash < hiringCost) return false;
+
+        set((state) => {
+          if (!state.airline) return;
+          state.cash -= hiringCost;
+          state.airline.staff[role] += count;
+          state.airline.staff.monthlyPayroll += role === 'pilots' ? count * 9_500 : count * 3_400;
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -hiringCost,
+            description: `Recruited ${count} ${role === 'pilots' ? 'Pilots' : 'Cabin Crew'}`,
+          });
+        });
+        return true;
+      },
+
+      upgradeCrewTraining() {
+        const snap = get();
+        if (!snap.airline) return false;
+        const cur = snap.airline.staff.crewTrainingLevel ?? 0;
+        if (cur >= 3) return false;
+        const cost = cur === 0 ? 450_000 : cur === 1 ? 1_200_000 : 2_800_000;
+        if (snap.cash < cost) return false;
+
+        set((state) => {
+          if (!state.airline) return;
+          const next = ((state.airline.staff.crewTrainingLevel ?? 0) + 1) as 0 | 1 | 2 | 3;
+          state.cash -= cost;
+          state.airline.staff.crewTrainingLevel = next;
+          state.airline.reputation = Math.min(100, state.airline.reputation + 2);
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -cost,
+            description: `Crew & Simulator Training Upgrade (Tier ${next})`,
+          });
+        });
+        return true;
+      },
+
+      reconfigureAircraftCabin(aircraftId, economy, business, first) {
+        const snap = get();
+        const ac = snap.fleet.find(a => a.id === aircraftId);
+        if (!ac || ac.category === 'cargo') return false;
+        const model = AIRCRAFT_MODELS_BY_ID[ac.modelId];
+        const maxSeats = model?.maxSeats ?? ac.totalSeats;
+        const weightedEquiv = economy + business * 2 + first * 3.5;
+        if (economy < 0 || business < 0 || first < 0 || weightedEquiv > maxSeats * 1.15) return false;
+        const total = economy + business + first;
+        if (total <= 0) return false;
+        const cost = 65_000;
+        if (snap.cash < cost) return false;
+
+        set((state) => {
+          const target = state.fleet.find(a => a.id === aircraftId);
+          if (!target) return;
+          state.cash -= cost;
+          applyCabinToAircraft(target, [
+            { class: 'economy', seats: economy, priceMultiplier: 1 },
+            { class: 'business', seats: business, priceMultiplier: 2.5 },
+            { class: 'first', seats: first, priceMultiplier: 5 },
+          ]);
+          state.transactions.unshift({
+            id: generateId(),
+            date: state.gameDate,
+            type: 'other',
+            amount: -cost,
+            description: `Cabin Seat Reconfiguration (${target.registration}: ${economy}Y/${business}J/${first}F)`,
+          });
+        });
+        return true;
+      },
+
+      updateAirlineLivery(primaryColor, accentColor, pattern) {
+        set((state) => {
+          if (!state.airline) return;
+          state.airline.logoColor = primaryColor;
+          state.airline.liveryAccentColor = accentColor;
+          state.airline.liveryPattern = pattern;
+        });
       },
 
       repayLoan(loanId, amount) {

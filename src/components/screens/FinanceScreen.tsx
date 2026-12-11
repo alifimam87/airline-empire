@@ -289,6 +289,78 @@ export function FinanceScreen() {
               )}
             </CardBody>
           </Card>
+
+          {/* Monthly Executive Board Report */}
+          <Card className="lg:col-span-12">
+            <CardHeader>
+              <CardTitle>
+                {isId ? 'Laporan Eksekutif Bulanan (Board Report)' : 'Monthly Executive Board Report'}
+              </CardTitle>
+              <span className="text-xs font-mono text-slate-400">
+                {monthlyReports[0]?.monthLabel ?? (isId ? 'Bulan Berjalan' : 'Current Month')}
+              </span>
+            </CardHeader>
+            <CardBody className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl bg-[#0A1328] border border-[#1E2D4F] p-3.5">
+                <p className="text-[11px] text-slate-400">{isId ? 'Rute Paling Untung' : 'Top Performing Route'}</p>
+                {sortedRoutesByProfit[0] ? (
+                  <>
+                    <p className="font-bold text-slate-100 mt-1">
+                      {sortedRoutesByProfit[0].originIata} ↔ {sortedRoutesByProfit[0].destIata}
+                    </p>
+                    <p className="font-mono font-bold text-emerald-400 mt-0.5">
+                      +{formatCurrency(sortedRoutesByProfit[0].monthlyProfit, 'USD', true)}/mo
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-slate-500 mt-1">-</p>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-[#0A1328] border border-[#1E2D4F] p-3.5">
+                <p className="text-[11px] text-slate-400">{isId ? 'Rute Perlu Evaluasi' : 'Route Attention Needed'}</p>
+                {(() => {
+                  const worst = sortedRoutesByProfit[sortedRoutesByProfit.length - 1];
+                  if (!worst) return <p className="text-slate-500 mt-1">-</p>;
+                  return (
+                    <>
+                      <p className="font-bold text-slate-100 mt-1">{worst.originIata} ↔ {worst.destIata}</p>
+                      <p className={cn('font-mono font-bold mt-0.5', worst.monthlyProfit >= 0 ? 'text-slate-300' : 'text-rose-400')}>
+                        {worst.monthlyProfit >= 0 ? '+' : ''}{formatCurrency(worst.monthlyProfit, 'USD', true)}/mo
+                      </p>
+                      {worst.monthlyProfit < 0 && (
+                        <p className="text-[10px] text-amber-400 mt-0.5">
+                          {isId ? 'Saran: Aktifkan Promo 14d atau Auto-Pricing Undercut' : 'Tip: Try 14d Promo or Undercut Auto-Pricing'}
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+
+              <div className="rounded-xl bg-[#0A1328] border border-[#1E2D4F] p-3.5">
+                <p className="text-[11px] text-slate-400">{isId ? 'Penghematan Fuel Hedge' : 'Fuel Hedging Savings'}</p>
+                <p className="font-mono font-bold text-sky-400 text-base mt-1">
+                  {formatCurrency(fuelHedge?.totalSaved ?? 0, 'USD', true)}
+                </p>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  {fuelHedge
+                    ? `${Math.round(fuelHedge.coveragePct * 100)}% @ $${fuelHedge.lockedPricePerLiter.toFixed(2)}/L (${fuelHedge.daysRemaining}d)`
+                    : (isId ? 'Belum ada kontrak aktif' : 'No active hedge')}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#0A1328] border border-[#1E2D4F] p-3.5">
+                <p className="text-[11px] text-slate-400">{isId ? 'Peringkat Kredit & Margin' : 'Credit Rating & Margin'}</p>
+                <p className="font-mono font-bold text-[#FBBF24] text-base mt-1">
+                  {creditRating} · {operatingMarginPct >= 0 ? '+' : ''}{operatingMarginPct}%
+                </p>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  {isId ? `Diskon bunga pinjaman: -${(creditDiscount * 100).toFixed(1)}% APR` : `Loan APR discount: -${(creditDiscount * 100).toFixed(1)}%`}
+                </p>
+              </div>
+            </CardBody>
+          </Card>
         </div>
       )}
 
