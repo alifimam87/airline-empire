@@ -878,6 +878,7 @@ export class SimulationEngine {
     while (state.currentLevel <= LEVEL_DEFINITIONS.length) {
       const def = LEVEL_DEFINITIONS.find(l => l.level === state.currentLevel);
       if (!def) break;
+      if (!state.isSandboxMode && def.level > (state.playerLevel ?? 1)) break;
 
       const allMet = def.objectives.every(
         obj => getLevelMetricValue(obj.metric, state, valuation) >= obj.target

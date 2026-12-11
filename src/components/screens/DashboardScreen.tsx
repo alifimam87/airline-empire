@@ -18,7 +18,6 @@ import { LoadFactorChart } from '../dashboard/LoadFactorChart';
 import { RecentActivity } from '../dashboard/RecentActivity';
 import { StageProgress } from '../dashboard/StageProgress';
 import { PlayerLevelCard } from '../dashboard/PlayerLevelCard';
-import { LevelProgressCard } from '../dashboard/LevelProgressCard';
 import { RouteNetworkPreview } from '../dashboard/RouteNetworkPreview';
 import { useFinancials } from '../../hooks/useFinancials';
 import { useFleet } from '../../hooks/useFleet';
@@ -331,19 +330,11 @@ export function DashboardScreen() {
 
       {/* Progression, Load Factor & Stage Details */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2">
+        <div className="xl:col-span-2 space-y-5">
           <PlayerLevelCard />
         </div>
-        <div>
+        <div className="space-y-5">
           <LoadFactorChart />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2">
-          <LevelProgressCard />
-        </div>
-        <div>
           <StageProgress currentStage={gameStage} />
         </div>
       </div>
