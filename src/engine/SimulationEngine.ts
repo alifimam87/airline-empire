@@ -18,6 +18,7 @@ import { financialEngine } from './FinancialEngine';
 import { competitorAI } from './CompetitorAI';
 import { grantUniqueObjectiveXp, grantXpToState } from './LevelSystem';
 import { generateCharterContracts } from './CharterGenerator';
+import { validateFleetSchedule } from './FlightSchedule';
 
 const STAGE_ORDER: GameStage[] = ['startup', 'regional', 'national', 'international', 'global'];
 
@@ -27,6 +28,18 @@ export class SimulationEngine {
    */
   processDay(state: GameState): void {
     if (state.isPaused || !state.isRunning || state.isBankrupt) return;
+
+    // Block advancing day if there is a critical schedule overlap error
+    const schedReport = validateFleetSchedule(
+      state.routes,
+      state.fleet,
+      AIRPORTS_BY_IATA,
+      new Date(state.gameDate).getDay()
+    );
+    if (schedReport.errorCount > 0) {
+      state.isPaused = true;
+      return;
+    }
 
     const prevDate = new Date(state.gameDate);
     const nextDate = addDays(prevDate, 1);
@@ -470,6 +483,38 @@ export class SimulationEngine {
         .filter((a): a is NonNullable<typeof a> => !!a);
       const operational = assigned.filter(a => a.status !== 'maintenance' && a.status !== 'grounded');
       if (operational.length === 0) {
+        // Auto-dispatch an eligible Standby Reserve aircraft if available
+        const reserveAc = state.fleet.find(a =>
+          a.isStandbyReserve === true &&
+          a.status === 'idle' &&
+          !a.assignedRouteId &&
+          !(a.assignedRouteIds?.length) &&
+          a.range >= route.distanceKm &&
+          (route.type === 'cargo' ? a.category === 'cargo' : a.category !== 'cargo')
+        );
+        if (reserveAc) {
+          const nextIds = Array.from(new Set([...routeAcIds, reserveAc.id]));
+          route.assignedAircraftIds = nextIds;
+          if (!route.assignedAircraftId) route.assignedAircraftId = reserveAc.id;
+          reserveAc.status = 'active';
+          reserveAc.assignedRouteId = route.id;
+          reserveAc.assignedRouteIds = [route.id];
+          reserveAc.routeId = route.id;
+          reserveAc.temporarySubstituteRouteIds = Array.from(
+            new Set([...(reserveAc.temporarySubstituteRouteIds ?? []), route.id])
+          );
+          reserveAc.assignedRouteLabel = `${route.originIata}→${route.destIata}`;
+          reserveAc.utilizationRate = aircraftManager.calculateUtilizationRate(reserveAc, state.routes);
+
+          this.pushNotification(state, {
+            type: 'success',
+            title: `Pesawat Cadangan Aktif: ${reserveAc.registration}`,
+            message: `${reserveAc.registration} (${reserveAc.modelName}) otomatis mengisi rute ${route.originIata}→${route.destIata} sementara pesawat utama tidak beroperasi.`,
+            category: 'fleet',
+          });
+          continue;
+        }
+
         const hasMaint = assigned.some(a => a.status === 'maintenance');
         const hasGrounded = assigned.some(a => a.status === 'grounded');
         coverageAlerts.push({

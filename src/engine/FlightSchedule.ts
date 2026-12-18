@@ -1298,3 +1298,17 @@ export function validateResolvedSchedules(
     airportHourlyLoad,
   };
 }
+
+/**
+ * Convenience wrapper that resolves daily schedules for the fleet and validates
+ * aircraft overlaps, tight turnarounds, and runway capacities in one call.
+ */
+export function validateFleetSchedule(
+  routes: Route[],
+  fleet: Aircraft[],
+  airportsByIata: Record<string, { runways?: number; lat?: number; lng?: number } | undefined>,
+  dayOfWeek = 0
+): ScheduleValidationReport {
+  const resolved = resolveRunwaySchedules(routes, fleet, airportsByIata as Record<string, any>, dayOfWeek, false);
+  return validateResolvedSchedules(routes, fleet, resolved, airportsByIata);
+}

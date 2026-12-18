@@ -1,6 +1,6 @@
 'use client';
 // src/components/layout/TopBar.tsx
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Bell,
   Settings,
@@ -16,6 +16,8 @@ import {
   Languages,
   UserCircle2,
   Menu,
+  AlertTriangle,
+  Calendar,
 } from 'lucide-react';
 import { useGameStore } from '../../store/gameStore';
 import { useUIStore } from '../../store/uiStore';
@@ -27,6 +29,9 @@ import { formatCurrency } from '../../lib/utils';
 import { formatClockTime, sampleDayFraction } from '../../lib/simClock';
 import { STAGE_REQUIREMENTS, GAME_CONFIG } from '../../data/gameConfig';
 import { AIRPORTS_BY_IATA } from '../../data/airports';
+import { validateFleetSchedule } from '../../engine/FlightSchedule';
+import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
 import type { GameSpeed } from '../../types';
 
 interface TopBarProps {
@@ -52,6 +57,12 @@ export default function TopBar({
   onOpenMobileMenu,
 }: TopBarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [conflictModalOpen, setConflictModalOpen] = useState(false);
+  const routes = useGameStore((s) => s.routes);
+  const fleet = useGameStore((s) => s.fleet);
+  const pauseGame = useGameStore((s) => s.pauseGame);
+  const updateFlightNumberTime = useGameStore((s) => s.updateFlightNumberTime);
+  const setView = useUIStore((s) => s.setView);
 
   const airline = useGameStore((s) => s.airline);
   const gameStage = useGameStore((s) => s.gameStage);
@@ -99,6 +110,46 @@ export default function TopBar({
     day: 'numeric',
   });
   const hubObj = airline?.hubIata ? AIRPORTS_BY_IATA[airline.hubIata] : null;
+  const scheduleReport = useMemo(
+    () => validateFleetSchedule(routes, fleet, AIRPORTS_BY_IATA, gameDate.getDay()),
+    [routes, fleet, gameDate]
+  );
+  const scheduleErrors = useMemo(
+    () => scheduleReport.conflicts.filter((c) => c.severity === 'error'),
+    [scheduleReport]
+  );
+  const hasScheduleConflict = scheduleErrors.length > 0;
+
+  useEffect(() => {
+    if (hasScheduleConflict && !isPaused) {
+      pauseGame();
+      setConflictModalOpen(true);
+    }
+  }, [hasScheduleConflict, isPaused, pauseGame]);
+
+  const handleGuardedTogglePause = () => {
+    if (hasScheduleConflict && isPaused) {
+      setConflictModalOpen(true);
+      return;
+    }
+    togglePause();
+  };
+
+  const handleGuardedStepDay = () => {
+    if (hasScheduleConflict) {
+      setConflictModalOpen(true);
+      return;
+    }
+    stepDay();
+  };
+
+  const handleGuardedSetSpeed = (speed: GameSpeed) => {
+    if (hasScheduleConflict) {
+      setConflictModalOpen(true);
+      return;
+    }
+    setSpeed(speed);
+  };
 
   return (
     <header className="h-[56px] sm:h-[60px] flex items-center px-2.5 sm:px-5 gap-2 sm:gap-4 flex-shrink-0 bg-[#0A1328]/95 border-b border-[#1E2D4F] backdrop-blur-md relative z-20">
@@ -167,20 +218,36 @@ export default function TopBar({
         <div className="h-5 w-px bg-[#1e293b] hidden sm:block shrink-0" />
 
         <div className="flex items-center gap-1 shrink-0">
+          {hasScheduleConflict && (
+            <button
+              type="button"
+              onClick={() => setConflictModalOpen(true)}
+              className="flex items-center gap-1 px-2 h-7 sm:h-8 rounded-lg border bg-red-500/15 border-red-500/50 text-red-400 hover:bg-red-500/25 text-[11px] font-bold animate-pulse"
+              title={language === 'id' ? 'Jadwal overlap! Klik untuk perbaiki' : 'Schedule overlap! Click to resolve'}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">
+                {language === 'id' ? `Bentrok (${scheduleErrors.length})` : `Overlap (${scheduleErrors.length})`}
+              </span>
+            </button>
+          )}
+
           <button
-            onClick={togglePause}
+            onClick={handleGuardedTogglePause}
             className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-lg border transition-all ${
-              isPaused
-                ? 'bg-[#f59e0b]/15 border-[#f59e0b]/50 text-[#f59e0b]'
-                : 'bg-[#1a2235] border-[#2d3f5e] text-[#94a3b8] hover:text-[#e2e8f0]'
+              hasScheduleConflict
+                ? 'bg-red-500/15 border-red-500/50 text-red-400'
+                : isPaused
+                  ? 'bg-[#f59e0b]/15 border-[#f59e0b]/50 text-[#f59e0b]'
+                  : 'bg-[#1a2235] border-[#2d3f5e] text-[#94a3b8] hover:text-[#e2e8f0]'
             }`}
-            title={isPaused ? 'Resume Simulation' : 'Pause Simulation'}
+            title={hasScheduleConflict ? (language === 'id' ? 'Perbaiki jadwal overlap terlebih dahulu' : 'Resolve schedule overlap first') : isPaused ? 'Resume Simulation' : 'Pause Simulation'}
           >
             {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
           </button>
 
           <button
-            onClick={stepDay}
+            onClick={handleGuardedStepDay}
             title="Advance 1 Day"
             className="hidden sm:flex items-center justify-center w-8 h-8 rounded-lg border bg-[#1a2235] border-[#1e293b] text-[#94a3b8] hover:border-[#2d3f5e] hover:text-[#e2e8f0]"
           >
@@ -190,7 +257,7 @@ export default function TopBar({
           {SPEED_OPTIONS.map((opt) => (
             <button
               key={opt.value}
-              onClick={() => setSpeed(opt.value)}
+              onClick={() => handleGuardedSetSpeed(opt.value)}
               title={`${GAME_CONFIG.realSecondsPerGameDay / opt.value}s / ${language === 'id' ? 'hari' : 'day'}`}
               className={`px-1.5 sm:px-2.5 h-7 sm:h-8 rounded-lg text-[11px] sm:text-xs font-bold border transition-all ${
                 opt.value === 2 || opt.value === 4 ? 'hidden sm:inline-flex items-center justify-center' : ''
@@ -299,6 +366,77 @@ export default function TopBar({
           )}
         </div>
       </div>
+
+      <Modal
+        isOpen={conflictModalOpen && hasScheduleConflict}
+        onClose={() => setConflictModalOpen(false)}
+        title={language === 'id' ? 'Jadwal Penerbangan Overlap — Game Dijeda' : 'Schedule Overlap Detected — Simulation Paused'}
+        size="lg"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl bg-red-950/30 border border-red-700/40 p-3.5 text-xs text-red-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <p>
+              {language === 'id'
+                ? 'Terdapat jadwal pesawat yang saling bertabrakan (overlap). Ubah jadwal atau terapkan saran di bawah sebelum melanjutkan permainan.'
+                : 'One or more aircraft schedules overlap. Adjust the schedule or apply a suggestion below before resuming the simulation.'}
+            </p>
+          </div>
+
+          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+            {scheduleErrors.map((c) => (
+              <div
+                key={c.id}
+                className="rounded-xl bg-[#0a0f1e] border border-[#1e293b] p-3 text-xs space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-slate-100">
+                      {c.aircraftReg} · {c.flightNumber}
+                    </p>
+                    <p className="text-slate-400 mt-0.5">
+                      {language === 'id' ? c.messageId : c.messageEn}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1e293b]">
+                  <span className="text-[11px] text-amber-300">
+                    {c.suggestedHour != null
+                      ? (language === 'id'
+                          ? `Saran: Geser keberangkatan ke jam ${String(Math.floor(c.suggestedHour)).padStart(2, '0')}:00`
+                          : `Suggestion: Shift departure to ${String(Math.floor(c.suggestedHour)).padStart(2, '0')}:00`)
+                      : (language === 'id'
+                          ? 'Saran: Kurangi frekuensi penerbangan atau tambah pesawat ke rute ini.'
+                          : 'Suggestion: Reduce flight frequency or assign an additional aircraft.')}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {c.suggestedHour != null && (
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        onClick={() => updateFlightNumberTime(c.routeId, c.flightNumber, c.suggestedHour!)}
+                      >
+                        {language === 'id' ? 'Terapkan Saran' : 'Apply Suggestion'}
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setConflictModalOpen(false);
+                        setView('flight-schedule');
+                      }}
+                    >
+                      <Calendar className="w-3 h-3" />
+                      {language === 'id' ? 'Atur di Jadwal' : 'Open Schedule'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Modal>
     </header>
   );
 }

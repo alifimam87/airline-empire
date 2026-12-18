@@ -95,14 +95,21 @@ export default function AircraftCard({
                 {aircraft.category}
               </span>
             )}
-            <div
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
-                aircraft.ownership === 'owned'
-                  ? 'bg-[#1E4ED8]/80 text-white border-[#60A5FA]/40'
-                  : 'bg-[#081126]/80 text-[#FBBF24] border-[#FBBF24]/40'
-              }`}
-            >
-              {aircraft.ownership === 'owned' ? 'Owned' : 'Leased'}
+            <div className="flex items-center gap-1.5">
+              {aircraft.isStandbyReserve && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border bg-emerald-950/85 border-emerald-500/50 text-emerald-300">
+                  Cadangan
+                </span>
+              )}
+              <div
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                  aircraft.ownership === 'owned'
+                    ? 'bg-[#1E4ED8]/80 text-white border-[#60A5FA]/40'
+                    : 'bg-[#081126]/80 text-[#FBBF24] border-[#FBBF24]/40'
+                }`}
+              >
+                {aircraft.ownership === 'owned' ? 'Owned' : 'Leased'}
+              </div>
             </div>
           </div>
 

@@ -25,6 +25,7 @@ import { ACHIEVEMENT_DEFINITIONS, GAME_CONFIG } from '../data/gameConfig';
 import { XP_REWARDS } from '../data/levelConfig';
 import { simulationEngine } from '../engine/SimulationEngine';
 import { generateCharterContracts } from '../engine/CharterGenerator';
+import { validateFleetSchedule } from '../engine/FlightSchedule';
 import { aircraftManager } from '../engine/AircraftManager';
 import { routeSimulator } from '../engine/RouteSimulator';
 import { financialEngine } from '../engine/FinancialEngine';
@@ -117,6 +118,8 @@ export interface GameStore extends GameState {
   buildVipLounge: (hubIata: string) => boolean;
   upgradeAircraftWifiIfe: (aircraftId: string) => boolean;
   renameAircraftNickname: (aircraftId: string, nickname: string) => void;
+  toggleAircraftStandbyReserve: (aircraftId: string) => void;
+  setAllIdleAsStandbyReserve: (enable: boolean) => void;
   launchRoutePromo: (routeId: string) => boolean;
   setRoutePricingStrategy: (routeId: string, strategy: RoutePricingStrategy) => void;
   hireCrew: (role: 'pilots' | 'cabinCrew', count: number) => boolean;
@@ -380,6 +383,16 @@ export const useGameStore = create<GameStore>()(
       resumeGame() {
         set((state) => {
           if (!state.isBankrupt) {
+            const schedReport = validateFleetSchedule(
+              state.routes,
+              state.fleet,
+              AIRPORTS_BY_IATA,
+              new Date(state.gameDate).getDay()
+            );
+            if (schedReport.errorCount > 0) {
+              state.isPaused = true;
+              return;
+            }
             state.isRunning = true;
             state.isPaused = false;
           }
@@ -1656,6 +1669,23 @@ export const useGameStore = create<GameStore>()(
         set((state) => {
           const target = state.fleet.find(a => a.id === aircraftId);
           if (target) target.nickname = nickname.trim().slice(0, 32) || undefined;
+        });
+      },
+
+      toggleAircraftStandbyReserve(aircraftId) {
+        set((state) => {
+          const target = state.fleet.find(a => a.id === aircraftId);
+          if (target) target.isStandbyReserve = !target.isStandbyReserve;
+        });
+      },
+
+      setAllIdleAsStandbyReserve(enable) {
+        set((state) => {
+          for (const ac of state.fleet) {
+            if (ac.status === 'idle' && !ac.assignedRouteId && !(ac.assignedRouteIds?.length)) {
+              ac.isStandbyReserve = enable;
+            }
+          }
         });
       },
 

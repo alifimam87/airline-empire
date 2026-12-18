@@ -22,7 +22,7 @@ type SortKey = 'registration' | 'model' | 'age' | 'utilization' | 'status';
 export function FleetScreen() {
   const { t, language } = useTranslation();
   const isId = language === 'id';
-  const { fleet, autoMaintenance, setAutoMaintenance, scheduleMaintenance, unassignAircraft } = useGameStore();
+  const { fleet, autoMaintenance, setAutoMaintenance, scheduleMaintenance, unassignAircraft, setAllIdleAsStandbyReserve } = useGameStore();
   const { selectedAircraftId, selectAircraft, theme } = useUIStore();
   const isLight = theme === 'light';
 
@@ -188,7 +188,7 @@ export function FleetScreen() {
             )}
           </div>
 
-          <div className="flex gap-1.5 flex-wrap">
+          <div className="flex gap-1.5 flex-wrap items-center">
             {(['all', 'active', 'maintenance', 'idle', 'grounded'] as StatusFilter[]).map(s => (
               <button
                 key={s}
@@ -202,6 +202,27 @@ export function FleetScreen() {
                 {s}
               </button>
             ))}
+            {stats.available > 0 && (() => {
+              const idlePlanes = fleet.filter(a => a.status === 'idle' && !a.assignedRouteId && !(a.assignedRouteIds?.length));
+              const allIdleReserve = idlePlanes.length > 0 && idlePlanes.every(a => a.isStandbyReserve);
+              if (idlePlanes.length === 0) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setAllIdleAsStandbyReserve(!allIdleReserve)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                    allIdleReserve
+                      ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
+                  }`}
+                  title="Pesawat cadangan otomatis mengisi rute saat pesawat utama masuk maintenance atau grounded"
+                >
+                  {allIdleReserve
+                    ? `✓ ${idlePlanes.length} Idle Siap Cadangan`
+                    : `Jadikan ${idlePlanes.length} Idle Cadangan`}
+                </button>
+              );
+            })()}
           </div>
 
           <div className="relative ml-auto">

@@ -41,6 +41,7 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
     returnLeasedAircraft,
     upgradeAircraftWifiIfe,
     renameAircraftNickname,
+    toggleAircraftStandbyReserve,
   } = useGameStore();
   const cash = useGameStore((s) => s.cash);
   const [nicknameDraft, setNicknameDraft] = useState(aircraft.nickname ?? '');
@@ -247,6 +248,23 @@ export default function AircraftDetail({ aircraft, onClose }: AircraftDetailProp
                     </Button>
                   );
                 })()}
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1e293b]">
+                <div>
+                  <p className="font-semibold text-slate-200">
+                    Pesawat Cadangan Otomatis (Standby Reserve)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Saat idle, pesawat ini otomatis menggantikan rute yang kosong karena maintenance/grounded.
+                  </p>
+                </div>
+                <Button
+                  size="xs"
+                  variant={aircraft.isStandbyReserve ? 'primary' : 'outline'}
+                  onClick={() => toggleAircraftStandbyReserve(aircraft.id)}
+                >
+                  {aircraft.isStandbyReserve ? '✓ Cadangan Aktif' : 'Jadikan Cadangan'}
+                </Button>
               </div>
             </div>
           </div>

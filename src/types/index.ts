@@ -125,6 +125,7 @@ export interface Aircraft {
   customSchedule?: boolean; // True when aircraft has independent departure/return schedule override
   nickname?: string;
   hasWifiAndIfe?: boolean;
+  isStandbyReserve?: boolean;
   rotation?: {
     waypoints: IATA[];
     routeIds: UUID[];

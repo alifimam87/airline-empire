@@ -264,4 +264,41 @@ describe('SimulationEngine', () => {
     expect(state.cash).toBeGreaterThanOrEqual(cashBefore + 1_500_000);
     expect(state.fleet[0].status).toBe('idle');
   });
+
+  it('auto-dispatches standby reserve aircraft when active route has no operational planes', () => {
+    const state = makeMinimalState();
+    state.fleet[0].status = 'maintenance';
+    state.fleet[0].maintenanceDaysRemaining = 3;
+
+    const reserve = {
+      ...state.fleet[0],
+      id: 'ac-reserve',
+      registration: 'PK-RSV',
+      status: 'idle' as const,
+      routeId: null,
+      assignedRouteId: null,
+      assignedRouteIds: [],
+      isStandbyReserve: true,
+      maintenanceDaysRemaining: 0,
+    };
+    state.fleet.push(reserve);
+
+    simulationEngine.processDay(state);
+
+    expect(reserve.status).toBe('active');
+    expect(reserve.temporarySubstituteRouteIds).toContain('route-1');
+    expect(state.routes[0].assignedAircraftIds).toContain('ac-reserve');
+  });
+
+  it('blocks simulation and pauses game when aircraft schedule overlaps', () => {
+    const state = makeMinimalState();
+    // Force wave 2 (TS1012A) to depart at 08:00 while wave 1 (TS1011A/B) is still in flight
+    state.routes[0].flightOverrides = { TS1011A: 7, TS1012A: 8 };
+
+    const dateBefore = state.gameDate;
+    simulationEngine.processDay(state);
+
+    expect(state.isPaused).toBe(true);
+    expect(state.gameDate).toBe(dateBefore);
+  });
 });
